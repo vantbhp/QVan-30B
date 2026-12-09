@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import csv
 import json
 import logging
 import os
@@ -167,9 +168,13 @@ def load_local_nom_lexicon(data_dir: Path, extra_ids_path: Path | None = None) -
                     if rd not in e["readings"] and len(e["readings"]) < 6:
                         e["readings"].append(rd)
 
-    # 3. make-me-a-chunom/dictionary.txt (IDS decomposition + radical + etymology)
-    mmac = data_dir / "make-me-a-chunom" / "dictionary.txt"
-    if mmac.is_file():
+    # 3. make-me-a-chunom (public/dictionary.txt or dictionary.txt — IDS decomposition + radical + etymology)
+    for mmac in (
+        data_dir / "make-me-a-chunom" / "public" / "dictionary.txt",
+        data_dir / "make-me-a-chunom" / "dictionary.txt",
+    ):
+        if not mmac.is_file():
+            continue
         for line in mmac.read_text(encoding="utf-8", errors="ignore").splitlines():
             line = line.strip()
             if not line:
@@ -183,13 +188,13 @@ def load_local_nom_lexicon(data_dir: Path, extra_ids_path: Path | None = None) -
                 continue
             e = _entry(ch)
             decomp = str(obj.get("decomposition", "")).strip()
-            if decomp and decomp != "？":
+            if decomp and decomp != "？" and not e["ids"]:
                 e["ids"] = decomp
             rad = str(obj.get("radical", "")).strip()
-            if rad:
+            if rad and not e["radical"]:
                 e["radical"] = rad
             ety = obj.get("etymology")
-            if isinstance(ety, dict):
+            if isinstance(ety, dict) and not e["note"]:
                 parts_note = []
                 if ety.get("type"):
                     parts_note.append(f"loại={ety['type']}")
@@ -201,6 +206,50 @@ def load_local_nom_lexicon(data_dir: Path, extra_ids_path: Path | None = None) -
                     parts_note.append(str(ety["hint"])[:80])
                 if parts_note:
                     e["note"] = ", ".join(parts_note)
+
+    # 3b. nomnaviet-contrib/decompositions/*.csv (CurrentIDS, Semantic, Phonetic, Radical)
+    decomp_dir = data_dir / "nomnaviet-contrib" / "decompositions"
+    if decomp_dir.is_dir():
+        for csv_p in sorted(decomp_dir.glob("*.csv")):
+            try:
+                with csv_p.open("r", encoding="utf-8-sig", errors="ignore", newline="") as f:
+                    for row in csv.DictReader(f):
+                        ch = normalize_text(row.get("Character", ""))
+                        if len(ch) != 1:
+                            continue
+                        e = _entry(ch)
+                        ids_val = normalize_text(row.get("CurrentIDS", ""))
+                        if ids_val and not e["ids"]:
+                            e["ids"] = ids_val
+                        rad = normalize_text(row.get("Radical", ""))
+                        if rad and not e["radical"]:
+                            e["radical"] = rad
+                        sem = normalize_text(row.get("Semantic", ""))
+                        pho = normalize_text(row.get("Phonetic", ""))
+                        if (sem or pho) and not e["note"]:
+                            e["note"] = f"ý={sem or '?'}, thanh={pho or '?'}"
+            except Exception as exc:
+                logger.warning("Skipped decomposition CSV %s: %s", csv_p, exc)
+
+    # 3c. han_nom_csv/Thieu_Chuu_Dictionary.csv (classical Vietnamese definitions & readings)
+    tc_csv = data_dir / "han_nom_csv" / "Thieu_Chuu_Dictionary.csv"
+    if tc_csv.is_file():
+        try:
+            with tc_csv.open("r", encoding="utf-8-sig", errors="ignore", newline="") as f:
+                for row in csv.DictReader(f):
+                    ch = normalize_text(row.get("char", ""))
+                    if len(ch) != 1:
+                        continue
+                    e = _entry(ch)
+                    for rd in str(row.get("pronunciation", "")).split(","):
+                        rd_clean = normalize_text(rd)
+                        if rd_clean and rd_clean not in e["readings"] and len(e["readings"]) < 6:
+                            e["readings"].append(rd_clean)
+                    defn = normalize_text(row.get("definition", ""))
+                    if defn and not e["note"]:
+                        e["note"] = f"Thiều Chửu: {defn[:110]}"
+        except Exception as exc:
+            logger.warning("Skipped Thieu_Chuu_Dictionary.csv: %s", exc)
 
     # 4. Optional local IDS files (e.g. synced from aerbote88/nom-ocr-data or BabelStone/CJKVI IDS)
     candidate_ids_files: list[Path] = []
