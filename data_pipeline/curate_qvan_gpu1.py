@@ -89,6 +89,64 @@ def char_error_rate(ref: str, hyp: str) -> float:
     return float(prev[-1]) / float(len(r))
 
 
+def parse_rime_and_nomnaviet_dictionaries(data_dir: Path) -> tuple[dict[str, tuple[str, str]], list[dict[str, Any]]]:
+    """Parse `rime-nom-viet` (MIT, 100K+ entries), `Rime-Hannom` (CC-BY-4.0), and `make-me-a-chunom`."""
+    readings: dict[str, tuple[str, str]] = {}
+    compound_pairs: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    # 1. Parse RIME *.dict.yaml files (format: <nom_word>\t<quoc_ngu_or_telex>\t<freq>)
+    for repo_name, lic in [("rime-nom-viet", "mit"), ("Rime-Hannom", "cc-by-4.0")]:
+        repo_dir = data_dir / repo_name
+        if not repo_dir.is_dir():
+            continue
+        for yml in sorted(repo_dir.rglob("*.dict.yaml")):
+            in_body = False
+            for raw in yml.read_text(encoding="utf-8", errors="ignore").splitlines():
+                s = raw.strip()
+                if s == "...":
+                    in_body = True
+                    continue
+                if not in_body or not s or s.startswith("#"):
+                    continue
+                parts = s.split("\t")
+                if len(parts) < 2:
+                    continue
+                nom = normalize_text(parts[0])
+                qn = normalize_text(parts[1])
+                if not nom or not qn or nom == qn:
+                    continue
+                if len(nom) == 1 and nom not in readings:
+                    readings[nom] = (qn, "")
+                elif len(nom) >= 2 and len(compound_pairs) < 40000:
+                    fp = text_fingerprint(nom + "||" + qn)
+                    if fp not in seen:
+                        seen.add(fp)
+                        compound_pairs.append({"source": f"github:{repo_name}", "license": lic, "nom_text": nom, "quoc_ngu": qn})
+
+    # 2. Parse make-me-a-chunom dictionary.txt (JSONL with character, decomposition, radical)
+    mmac = data_dir / "make-me-a-chunom" / "dictionary.txt"
+    if mmac.is_file():
+        for raw in mmac.read_text(encoding="utf-8", errors="ignore").splitlines():
+            raw = raw.strip()
+            if not raw:
+                continue
+            try:
+                obj = json.loads(raw)
+            except Exception:
+                continue
+            ch = str(obj.get("character", "")).strip()
+            decomp = str(obj.get("decomposition", "")).strip()
+            rad = str(obj.get("radical", "")).strip()
+            comps = "".join(c for c in (decomp + rad) if ord(c) >= 0x3400)
+            if len(ch) == 1 and comps:
+                prev_qn = readings.get(ch, ("", ""))[0]
+                readings[ch] = (prev_qn, comps[:4])
+
+    logger.info("Parsed RIME + make-me-a-chunom: %d single-char phonetic/radical readings, %d compound Nôm pairs", len(readings), len(compound_pairs))
+    return readings, compound_pairs
+
+
 def curate_nom_text_corpora(out_dir: Path, eval_ratio: float = 0.1) -> dict[str, Any]:
     """Download, NFC-normalize, deduplicate, and cleanly split Chữ Nôm <-> Quốc Ngữ text corpora."""
     from datasets import load_dataset
@@ -102,6 +160,18 @@ def curate_nom_text_corpora(out_dir: Path, eval_ratio: float = 0.1) -> dict[str,
     ]
     seen_fp: set[str] = set()
     rows: list[dict[str, Any]] = []
+
+    readings, rime_compounds = parse_rime_and_nomnaviet_dictionaries(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "nom_readings_dict.json").write_text(
+        json.dumps({k: [v[0], v[1]] for k, v in readings.items()}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    for r in rime_compounds:
+        fp = text_fingerprint(r["nom_text"] + "||" + r["quoc_ngu"])
+        if fp not in seen_fp:
+            seen_fp.add(fp)
+            rows.append(r)
 
     for ds_id, split, lic in sources:
         try:
@@ -249,13 +319,16 @@ def curate_speech_corpora(
     asr_sources = [
         ("AILAB-VNUHCM/vivos", None, "train", 15.0, "cc-by-nc-sa-4.0"),
         ("doof-ferb/LSVSC", None, "train", 35.0, "cc-by-4.0"),
-        ("doof-ferb/vlsp2020_vinai_100h", None, "train", 50.0, "cc-by-4.0"),
-        ("linhtran92/viet_bud500", None, "train", 60.0, "cc-by-nc-sa-4.0"),
+        ("doof-ferb/vlsp2020_vinai_100h", None, "train", 45.0, "cc-by-4.0"),
+        ("linhtran92/viet_bud500", None, "train", 50.0, "cc-by-nc-sa-4.0"),
+        ("NhutP/VietSpeech", None, "train", 40.0, "nc-research"),
+        ("thanhnew2001/VietSuperSpeech", None, "train", 30.0, "nc-research"),
         ("leduckhai/VietMed", None, "train", 16.0, "mit"),
-        ("speechcolab/gigaspeech2", "vi", "train", 60.0, "nc-research"),
+        ("speechcolab/gigaspeech2", "vi", "train", 50.0, "nc-research"),
     ]
     tts_sources = [
         ("doof-ferb/infore1_25hours", None, "train", 25.0, "cc-by-4.0"),
+        ("ntt123/viet-tts-dataset", None, "train", 35.0, "nc-research"),
         ("ngoctrinh1209/vietnamese-tts", None, "train", 25.0, "apache-2.0"),
         ("Phitran21/Vietnamese-Adam-TTS-50h", None, "train", 25.0, "cc-by-4.0"),
         ("thivux/phoaudiobook", None, "train", 45.0, "nc-research-nodistrib"),

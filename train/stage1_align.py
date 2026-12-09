@@ -132,10 +132,18 @@ def main() -> int:
     for p in llm.parameters():
         p.requires_grad_(False)
 
+    nom_readings_map: dict[str, tuple[str, str]] = {}
+    nr_path = data_dir / "nom_readings_dict.json"
+    if nr_path.is_file():
+        raw_nr = json.loads(nr_path.read_text(encoding="utf-8"))
+        nom_readings_map = {k: (str(v[0]), str(v[1])) for k, v in raw_nr.items() if isinstance(v, list) and len(v) >= 2}
+        logger.info("Loaded %d phonetic/radical readings from %s for Phonetic-Semantic Mean Init.", len(nom_readings_map), nr_path)
+
     vocab_report = expand_tokenizer_and_embeddings(
         tokenizer=tokenizer,
         model=llm,
         new_nom_chars=new_nom_chars,
+        nom_readings=nom_readings_map,
         pad_to_multiple_of=256,
         target_vocab_size=QVAN_TARGET_VOCAB_SIZE,
     )

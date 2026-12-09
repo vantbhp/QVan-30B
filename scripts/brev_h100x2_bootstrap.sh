@@ -7,9 +7,8 @@ nvidia-smi --query-gpu=index,name,memory.total,driver_version --format=csv
 free -h
 df -h
 
-# 1. Pick largest writable filesystem (>=500GB free) and symlink /opt/dlami/nvme to it
-BEST_MNT=$(df -BG --output=avail,target | tail -n +2 | sort -rn | awk '$2 != "/dev" && $2 != "/run" && $2 != "/sys" {print $2; exit}')
-WORK_ROOT="${BEST_MNT%/}/vme_qvan_work"
+# 1. Use dedicated 1.7 TB local NVMe at /home/nvidia/vme_qvan_work and symlink /opt/dlami/nvme -> it
+WORK_ROOT="/home/nvidia/vme_qvan_work"
 sudo mkdir -p "$WORK_ROOT" /opt/dlami
 sudo chown -R "$(id -u):$(id -g)" "$WORK_ROOT"
 if [ ! -e /opt/dlami/nvme ]; then
