@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+outputs/checkpoints/
+data/raw/
+data/curated/
+*.safetensors
+*.gguf
+*.wav
+*.flac
+.env
+.env.*

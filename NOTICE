@@ -1,0 +1,26 @@
+QVăn-30B (vantbhp/QVan-30B)
+Copyright 2026 vantbhp — Cultural Heritage Preservation & Academic Research Project
+
+This product includes software, pretrained weights, and architectural components from:
+
+1. Qwen/Qwen3.8-27B (Apache License 2.0)
+   Copyright Alibaba Cloud / Qwen Team (https://huggingface.co/Qwen/Qwen3.8-27B)
+
+2. vinai/PhoWhisper-large Encoder (BSD 3-Clause License)
+   Copyright VinAI Research (https://huggingface.co/vinai/PhoWhisper-large)
+
+3. VieNeu-TTS v3 Turbo (Apache License 2.0)
+   Copyright 2025-2026 Pham Nguyen Ngoc Bao (https://github.com/pnnbao97/VieNeu-TTS)
+
+4. OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano (Apache License 2.0)
+   Copyright OpenMOSS Team (https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano)
+
+5. NomNaTong Font (MIT License) for synthetic rare CJK Ext B-F woodblock rendering.
+
+Academic Dataset Citations & Non-Commercial Research Acknowledgments:
+- PhoAudiobook (ACL 2025, arXiv:2506.01322) — used strictly for non-commercial research/educational training; raw audio is NOT redistributed.
+- GigaSpeech 2 (SpeechColab / Tsinghua University) — used strictly for non-commercial research/educational purposes; raw audio is NOT redistributed.
+- NomNaOCR (ds4v/NomNaOCR) & Hán-Nôm Heritage Dataset (Cong123779/Han_Nom_Dataset) & Aerbote88/nom-ocr-data (CC-BY-4.0).
+- lunovian/* (MIT), phucthaiv02/Sino_Nom-Vietnamese-Translation (Apache-2.0), Duyu/Nom-Vietnamese (Apache-2.0), KasaiDanto/vietnamese_nom_scripts (Apache-2.0), nomnaviet / rime-nom-viet (MIT).
+- VietBud500 (CC-BY-NC-SA-4.0), viVoice (CC-BY-NC-SA-4.0), VIVOS (CC-BY-NC-SA-4.0), InfoRe 1 & 2 (CC-BY-4.0), VLSP2020 (CC-BY-4.0), LSVSC (CC-BY-4.0), ngoctrinh1209/vietnamese-tts (Apache-2.0), VietMed (MIT), FLEURS (CC-BY-4.0), Common Voice (CC0-1.0), YODAS (CC-BY-4.0).
+- ViMD_Dataset (nguyendv02/ViMD_Dataset, CC-BY-NC-ND-4.0) — used STRICTLY for zero-shot evaluation only (never trained on, respecting NoDerivatives).

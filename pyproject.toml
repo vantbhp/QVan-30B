@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qvan-30b"
+version = "1.0.0"
+description = "QVăn-30B: Unified Bidirectional Speech-Vision-Nôm Foundation Model for Vietnamese Cultural Heritage"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "CC-BY-NC-SA-4.0"}
+dependencies = [
+    "torch>=2.4.0",
+    "transformers>=5.0.0",
+    "peft>=0.15.0",
+    "accelerate>=1.0.0",
+    "datasets>=3.0.0",
+    "soundfile>=0.12.1",
+    "pillow>=10.0.0",
+    "numpy>=1.26.0",
+    "scipy>=1.13.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["qvan*", "data_pipeline*", "train*", "eval*"]

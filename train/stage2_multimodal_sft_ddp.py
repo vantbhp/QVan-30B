@@ -1,0 +1,334 @@
+#!/usr/bin/env python3
+"""QVăn-30B Stage 2 (2× H100 DDP): Unified Bidirectional Multimodal SFT.
+
+Launches via:
+    torchrun --nproc_per_node=2 -m train.stage2_multimodal_sft_ddp ...
+
+Unfreezes LoRA (r=64, alpha=128) across Qwen3.8-27B (48 Linear Attn + 16 Full Attn + Vision Merger)
++ SwiGLUAudioProjector + expanded Chữ Nôm embeddings, training jointly on 4 balanced tasks:
+  - 25% Real + Synthetic Chữ Nôm Vision OCR (Han_Nom_Dataset + NomNaOCR + nom-ocr-data + NomNaTong)
+  - 25% Bidirectional Chữ Nôm <-> Quốc Ngữ Translation, Transliteration & Exegesis
+  - 25% 3-Region Vietnamese ASR & Audio -> Chữ Nôm (GigaSpeech2-vi, VietBud500, VLSP, LSVSC, VietMed)
+  - 25% Prosody-Annotated Script Generation (preparing region/style/6-tone cadence for Stage 3 TTS)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import math
+import os
+import random
+import time
+from pathlib import Path
+from typing import Any
+
+import soundfile as sf
+import torch
+import torch.distributed as dist
+from peft import LoraConfig, PeftModel, get_peft_model
+from PIL import Image
+from torch.nn.parallel import DistributedDataParallel as DDP
+from transformers import (
+    AutoModelForImageTextToText,
+    AutoProcessor,
+    AutoTokenizer,
+    WhisperFeatureExtractor,
+    WhisperModel,
+)
+
+from qvan.modeling_qvan import QVanConfig, QVanForConditionalGeneration
+from qvan.vocab_expansion import QVAN_TARGET_VOCAB_SIZE
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+logger = logging.getLogger("qvan.stage2_ddp")
+
+
+def _load_jsonl(path: Path, cap: int | None = None) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    out: list[dict[str, Any]] = []
+    with path.open("r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            out.append(json.loads(line))
+            if cap and len(out) >= cap:
+                break
+    return out
+
+
+def build_balanced_4task_dataset(data_dir: Path, seed: int = 20261210) -> list[dict[str, Any]]:
+    vision_real = _load_jsonl(data_dir / "nom_vision_train.jsonl")
+    vision_synth = _load_jsonl(data_dir / "nom_synth_train.jsonl")
+    nom_parallel = _load_jsonl(data_dir / "nom_parallel_train.jsonl")
+    asr_rows = _load_jsonl(data_dir / "speech_asr_train.jsonl")
+    tts_rows = _load_jsonl(data_dir / "speech_tts_train.jsonl")
+
+    b_vision: list[dict[str, Any]] = []
+    for r in vision_real:
+        b_vision.append({
+            "task": "vision_ocr",
+            "image_path": r["image_path"],
+            "prompt": "<|nom_ocr_vertical|> Đọc chính xác toàn bộ chữ Nôm/Hán-Nôm trong ảnh tư liệu cổ sau.",
+            "response": f"<|nom_script|>{r['nom_text']}",
+        })
+    for r in vision_synth:
+        b_vision.append({
+            "task": "vision_ocr",
+            "image_path": r["image_path"],
+            "prompt": r["prompt"],
+            "response": r["response"],
+        })
+
+    b_nom: list[dict[str, Any]] = []
+    for r in nom_parallel:
+        nom, qn = r["nom_text"], r["quoc_ngu"]
+        b_nom.append({
+            "task": "nom_text",
+            "prompt": f"Phiên âm và dịch sang tiếng Việt hiện đại:\n<|nom_script|>{nom}",
+            "response": f"<|quoc_ngu|>{qn}",
+        })
+        b_nom.append({
+            "task": "nom_text",
+            "prompt": f"Chuyển câu sau sang Chữ Nôm chuẩn cổ học:\n<|quoc_ngu|>{qn}",
+            "response": f"<|nom_script|>{nom}",
+        })
+
+    b_asr: list[dict[str, Any]] = [
+        {
+            "task": "asr",
+            "audio_path": r["audio_path"],
+            "prompt": "<|audio_start|><|audio_end|> Nghe giọng nói tiếng Việt sau và chép chính xác sang Quốc ngữ.",
+            "response": r["text"],
+        }
+        for r in asr_rows
+    ]
+
+    b_tts_script: list[dict[str, Any]] = [
+        {
+            "task": "prosody_script",
+            "prompt": f"Chuẩn bị kịch bản đọc diễn cảm 6 thanh điệu chuẩn tiếng Việt cho câu sau:\n{r['text']}",
+            "response": f"<|speech_start|><|tone_strict|>{r['text']}<|speech_end|>",
+        }
+        for r in tts_rows
+    ]
+
+    rng = random.Random(seed)
+    buckets = [b for b in (b_vision, b_nom, b_asr, b_tts_script) if b]
+    for b in buckets:
+        rng.shuffle(b)
+    # Round-robin interleave for balanced 25% x 4 multimodal gradient signal
+    max_b = max(len(b) for b in buckets)
+    mixed: list[dict[str, Any]] = []
+    for i in range(max_b):
+        for b in buckets:
+            mixed.append(b[i % len(b)])
+    return mixed
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="QVăn-30B Stage 2 Unified 2xH100 DDP Multimodal SFT")
+    ap.add_argument("--base-llm", default="/mnt/ramdisk/models/Qwen3.8-27B")
+    ap.add_argument("--audio-encoder", default="/mnt/ramdisk/models/PhoWhisper-large")
+    ap.add_argument("--stage1-dir", default="/opt/dlami/nvme/qvan_checkpoints/stage1_align/final")
+    ap.add_argument("--data-dir", default="/mnt/ramdisk/qvan_data")
+    ap.add_argument("--output-dir", default="/opt/dlami/nvme/qvan_checkpoints/stage2_sft")
+    ap.add_argument("--max-steps", type=int, default=4000)
+    ap.add_argument("--grad-accum", type=int, default=8)
+    ap.add_argument("--lr", type=float, default=6e-5)
+    ap.add_argument("--lora-r", type=int, default=64)
+    ap.add_argument("--save-every", type=int, default=500)
+    args = ap.parse_args()
+
+    local_rank = int(os.environ.get("LOCAL_RANK", "0"))
+    world_size = int(os.environ.get("WORLD_SIZE", "1"))
+    if world_size > 1:
+        dist.init_process_group(backend="nccl")
+    torch.cuda.set_device(local_rank)
+    device = torch.device(f"cuda:{local_rank}")
+    is_main = local_rank == 0
+
+    stage1_dir = Path(args.stage1_dir)
+    out_dir = Path(args.output_dir)
+    if is_main:
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+    tokenizer = AutoTokenizer.from_pretrained(str(stage1_dir), trust_remote_code=True)
+    processor = AutoProcessor.from_pretrained(args.base_llm, trust_remote_code=True)
+    processor.tokenizer = tokenizer
+    feat_extractor = WhisperFeatureExtractor.from_pretrained(args.audio_encoder)
+
+    s1_state = torch.load(stage1_dir / "qvan_stage1_modules.pt", map_location="cpu", weights_only=False)
+    orig_len = int(s1_state["orig_tokenizer_len"])
+
+    llm = AutoModelForImageTextToText.from_pretrained(
+        args.base_llm,
+        torch_dtype=torch.bfloat16,
+        device_map={"": local_rank},
+        trust_remote_code=True,
+    )
+    llm.resize_token_embeddings(QVAN_TARGET_VOCAB_SIZE)
+    with torch.no_grad():
+        new_in = s1_state["new_input_embeddings"]
+        llm.get_input_embeddings().weight[orig_len : orig_len + new_in.shape[0]].copy_(new_in.to(device=device, dtype=torch.bfloat16))
+        if s1_state.get("new_lm_head") is not None and llm.get_output_embeddings() is not None:
+            new_out = s1_state["new_lm_head"]
+            llm.get_output_embeddings().weight[orig_len : orig_len + new_out.shape[0]].copy_(new_out.to(device=device, dtype=torch.bfloat16))
+
+    llm.config.use_cache = False
+    if hasattr(llm, "gradient_checkpointing_enable"):
+        llm.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+
+    lora_cfg = LoraConfig(
+        r=args.lora_r,
+        lora_alpha=args.lora_r * 2,
+        lora_dropout=0.05,
+        bias="none",
+        target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj", "in_proj_qkv", "out_proj"],
+        modules_to_save=["embed_tokens", "lm_head"],
+        task_type="CAUSAL_LM",
+    )
+    llm = get_peft_model(llm, lora_cfg)
+    if is_main:
+        llm.print_trainable_parameters()
+
+    whisper_full = WhisperModel.from_pretrained(args.audio_encoder, torch_dtype=torch.bfloat16)
+    audio_encoder = whisper_full.encoder.to(device)
+    del whisper_full
+    if (stage1_dir / "audio_encoder_lora").is_dir():
+        audio_encoder = PeftModel.from_pretrained(audio_encoder, str(stage1_dir / "audio_encoder_lora")).merge_and_unload()
+    for p in audio_encoder.parameters():
+        p.requires_grad_(False)
+
+    qcfg = QVanConfig(**s1_state["qvan_config"])
+    qvan = QVanForConditionalGeneration(qcfg, llm=llm, audio_encoder=audio_encoder)
+    qvan.audio_projector.load_state_dict(s1_state["audio_projector"])
+    qvan.audio_projector.to(device=device, dtype=torch.bfloat16)
+    qvan.prosody_projector.to(device=device, dtype=torch.bfloat16)
+    for p in qvan.prosody_projector.parameters():
+        p.requires_grad_(False)
+
+    ddp_model: Any = DDP(qvan, device_ids=[local_rank], find_unused_parameters=True) if world_size > 1 else qvan
+    trainable_params = [p for p in ddp_model.parameters() if p.requires_grad]
+
+    try:
+        import bitsandbytes as bnb
+        optimizer = bnb.optim.PagedAdamW8bit(trainable_params, lr=args.lr, weight_decay=0.01)
+    except Exception:
+        optimizer = torch.optim.AdamW(trainable_params, lr=args.lr, weight_decay=0.01)
+
+    dataset = build_balanced_4task_dataset(Path(args.data_dir))
+    if is_main:
+        logger.info("Stage 2 balanced 4-task dataset size: %d | world_size=%d", len(dataset), world_size)
+
+    def _save_ckpt(tag: str) -> None:
+        if not is_main:
+            return
+        save_p = out_dir / tag
+        save_p.mkdir(parents=True, exist_ok=True)
+        raw = ddp_model.module if hasattr(ddp_model, "module") else ddp_model
+        raw.llm.save_pretrained(save_p / "llm_lora")
+        tokenizer.save_pretrained(save_p)
+        torch.save(
+            {
+                "qvan_config": qcfg.__dict__,
+                "audio_projector": raw.audio_projector.state_dict(),
+                "orig_tokenizer_len": orig_len,
+            },
+            save_p / "qvan_stage2_audio_proj.pt",
+        )
+        logger.info("Saved Stage 2 checkpoint -> %s", save_p)
+
+    t0 = time.perf_counter()
+    step = 0
+    cursor = local_rank
+    ema = 0.0
+    n_ds = len(dataset)
+
+    while step < args.max_steps:
+        optimizer.zero_grad(set_to_none=True)
+        losses: list[float] = []
+        for _ in range(args.grad_accum):
+            ex = dataset[cursor % n_ds]
+            cursor += world_size
+            task = ex["task"]
+
+            if task == "vision_ocr" and ex.get("image_path") and Path(ex["image_path"]).is_file():
+                img = Image.open(ex["image_path"]).convert("RGB")
+                msgs_p = [{"role": "user", "content": [{"type": "image", "image": img}, {"type": "text", "text": ex["prompt"]}]}]
+                msgs_f = msgs_p + [{"role": "assistant", "content": [{"type": "text", "text": ex["response"]}]}]
+                p_str = processor.apply_chat_template(msgs_p, tokenize=False, add_generation_prompt=True)
+                f_str = processor.apply_chat_template(msgs_f, tokenize=False, add_generation_prompt=False)
+                p_inp = processor(text=[p_str], images=[img], return_tensors="pt")
+                f_inp = processor(text=[f_str], images=[img], return_tensors="pt")
+                p_len = min(int(p_inp["input_ids"].shape[1]), int(f_inp["input_ids"].shape[1]))
+                lbl = f_inp["input_ids"].clone()
+                lbl[:, :p_len] = -100
+                f_inp = {k: (v.to(device) if isinstance(v, torch.Tensor) else v) for k, v in f_inp.items()}
+                if "pixel_values" in f_inp and isinstance(f_inp["pixel_values"], torch.Tensor):
+                    f_inp["pixel_values"] = f_inp["pixel_values"].to(torch.bfloat16)
+                out = ddp_model(
+                    input_ids=f_inp["input_ids"],
+                    attention_mask=f_inp.get("attention_mask"),
+                    labels=lbl.to(device),
+                    pixel_values=f_inp.get("pixel_values"),
+                    image_grid_thw=f_inp.get("image_grid_thw"),
+                )
+            else:
+                msgs_p = [{"role": "user", "content": ex["prompt"]}]
+                msgs_f = msgs_p + [{"role": "assistant", "content": ex["response"]}]
+                p_str = tokenizer.apply_chat_template(msgs_p, tokenize=False, add_generation_prompt=True)
+                f_str = tokenizer.apply_chat_template(msgs_f, tokenize=False, add_generation_prompt=False)
+                p_ids = tokenizer(p_str, add_special_tokens=False)["input_ids"]
+                f_ids = tokenizer(f_str, add_special_tokens=False, truncation=True, max_length=2048)["input_ids"]
+                p_len = min(len(p_ids), len(f_ids))
+                lbl_list = [-100] * p_len + f_ids[p_len:]
+                if not any(x != -100 for x in lbl_list):
+                    continue
+                ids_t = torch.tensor([f_ids], dtype=torch.long, device=device)
+                mask_t = torch.ones_like(ids_t)
+                lbl_t = torch.tensor([lbl_list], dtype=torch.long, device=device)
+                audio_feat = None
+                if task == "asr" and ex.get("audio_path") and Path(ex["audio_path"]).is_file():
+                    wav, _ = sf.read(ex["audio_path"], dtype="float32")
+                    if wav.ndim > 1:
+                        wav = wav.mean(axis=-1)
+                    audio_feat = feat_extractor(wav, sampling_rate=16000, return_tensors="pt").input_features.to(device=device, dtype=torch.bfloat16)
+                out = ddp_model(input_ids=ids_t, attention_mask=mask_t, labels=lbl_t, audio_input_features=audio_feat)
+
+            loss = out["loss"] / float(args.grad_accum)
+            loss.backward()
+            losses.append(float(out["loss"].detach().item()))
+
+        torch.nn.utils.clip_grad_norm_(trainable_params, 1.0)
+        warmup = max(1, int(args.max_steps * 0.04))
+        if step < warmup:
+            lr_mult = float(step + 1) / float(warmup)
+        else:
+            prog = float(step - warmup) / float(max(1, args.max_steps - warmup))
+            lr_mult = 0.1 + 0.9 * 0.5 * (1.0 + math.cos(math.pi * prog))
+        for pg in optimizer.param_groups:
+            pg["lr"] = args.lr * lr_mult
+        optimizer.step()
+        step += 1
+        ml = sum(losses) / max(1, len(losses))
+        ema = 0.9 * ema + 0.1 * ml if step > 1 else ml
+        if is_main and (step % 25 == 0 or step == 1 or step == args.max_steps):
+            logger.info(
+                "stage=2 step=%d/%d loss=%.4f ema=%.4f lr=%.2e elapsed=%.1fs",
+                step, args.max_steps, ml, ema, args.lr * lr_mult, time.perf_counter() - t0,
+            )
+        if step % args.save_every == 0 and step < args.max_steps:
+            _save_ckpt(f"checkpoint-{step}")
+
+    _save_ckpt("final")
+    if world_size > 1:
+        dist.destroy_process_group()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
