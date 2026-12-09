@@ -66,6 +66,8 @@ def build_balanced_4task_dataset(data_dir: Path, seed: int = 20261210) -> list[d
     vision_real = _load_jsonl(data_dir / "nom_vision_train.jsonl") + _load_jsonl(data_dir / "nom_vision_bonus.jsonl")
     vision_synth = _load_jsonl(data_dir / "nom_synth_train.jsonl")
     nom_parallel = _load_jsonl(data_dir / "nom_parallel_train.jsonl")
+    nom_distill_rows = _load_jsonl(data_dir / "nom_distill_think_train.jsonl")
+    self_replay_rows = _load_jsonl(data_dir / "qvan_self_replay_train.jsonl")
     asr_rows = _load_jsonl(data_dir / "speech_asr_train.jsonl") + _load_jsonl(data_dir / "speech_asr_bonus.jsonl")
     tts_rows = _load_jsonl(data_dir / "speech_tts_train.jsonl") + _load_jsonl(data_dir / "speech_tts_bonus.jsonl")
     safety_path = data_dir / "qvan_safety_sovereignty_identity.jsonl"
@@ -107,6 +109,26 @@ def build_balanced_4task_dataset(data_dir: Path, seed: int = 20261210) -> list[d
             "response": f"<|nom_script|>{nom}",
         })
 
+    b_nom_think: list[dict[str, Any]] = [
+        {
+            "task": "nom_distill_think",
+            "prompt": r["prompt"],
+            "response": r["response"],
+        }
+        for r in nom_distill_rows
+        if r.get("prompt") and r.get("response")
+    ]
+
+    b_self_replay: list[dict[str, Any]] = [
+        {
+            "task": "self_replay",
+            "prompt": r["prompt"],
+            "response": r["response"],
+        }
+        for r in self_replay_rows
+        if r.get("prompt") and r.get("response")
+    ]
+
     b_asr: list[dict[str, Any]] = [
         {
             "task": "asr",
@@ -139,15 +161,36 @@ def build_balanced_4task_dataset(data_dir: Path, seed: int = 20261210) -> list[d
     ]
 
     rng = random.Random(seed)
-    for b in (b_vision, b_nom, b_asr, b_tts_script, b_safety):
+    all_buckets = (b_vision, b_nom, b_nom_think, b_self_replay, b_asr, b_tts_script, b_safety)
+    for b in all_buckets:
         rng.shuffle(b)
 
-    # Interleave paired items per bucket so 2-GPU DDP ranks process the SAME modality simultaneously
-    # Pattern per 16-item cycle (8 pairs): 2x vision, 2x nom, 2x asr, 1x tts_script, 1x safety_sovereignty (~12.5% safety!)
-    core_schedule = [b_vision, b_nom, b_asr, b_tts_script, b_vision, b_nom, b_asr, b_safety]
+    logger.info(
+        "Stage 2 buckets: vision=%d nom_direct=%d nom_think=%d self_replay=%d asr=%d tts_script=%d safety=%d",
+        len(b_vision),
+        len(b_nom),
+        len(b_nom_think),
+        len(b_self_replay),
+        len(b_asr),
+        len(b_tts_script),
+        len(b_safety),
+    )
+
+    # Interleave paired items per bucket so 2-GPU DDP ranks process the SAME modality simultaneously.
+    # 16-pair cycle (32 samples/cycle):
+    #   3x vision (18.75%), 2x nom_direct (12.50%), 2x nom_distill_think (12.50%, fallback to nom_direct),
+    #   3x asr (18.75%), 1x tts_script (6.25%), 3x self_replay (18.75%), 2x safety_sovereignty (12.50%).
+    think_slot = b_nom_think if b_nom_think else b_nom
+    core_schedule = [
+        b_vision, b_nom, b_asr, b_self_replay,
+        b_vision, think_slot, b_asr, b_safety,
+        b_vision, b_nom, b_tts_script, b_self_replay,
+        think_slot, b_asr, b_self_replay, b_safety,
+    ]
     core_schedule = [b for b in core_schedule if b]
-    cursors = {id(b): 0 for b in (b_vision, b_nom, b_asr, b_tts_script, b_safety)}
-    total_cycles = max(len(b_nom) // 4, 25000)
+    cursors = {id(b): 0 for b in all_buckets}
+    max_bucket_len = max((len(b) for b in core_schedule), default=0)
+    total_cycles = max(max_bucket_len // 4, 25000) if max_bucket_len > 0 else 0
     mixed: list[dict[str, Any]] = []
     for _ in range(total_cycles):
         for b in core_schedule:

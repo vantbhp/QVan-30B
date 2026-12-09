@@ -12,6 +12,15 @@ from data_pipeline.build_qvan_safety_identity import (
     evaluate_safety_case,
 )
 from data_pipeline.curate_qvan_gpu1 import char_error_rate, estimate_audio_snr_db, image_dhash
+from data_pipeline.distill_qvan_think import (
+    build_teacher_messages,
+    generate_self_replay_prompts,
+    load_heldout_fingerprints,
+    load_local_nom_lexicon,
+    verify_distilled_nom_sample,
+    verify_self_replay_sample,
+)
+from train.stage2_multimodal_sft_ddp import build_balanced_4task_dataset
 from data_pipeline.synth_nom_rare_pages import render_nom_woodblock_image
 from qvan.modeling_qvan import (
     ProsodyHiddenProjector,
@@ -247,3 +256,151 @@ def test_sovereignty_injection_identity_corpus_and_verifier(tmp_path) -> None:
     id_case = next(c for c in HELD_OUT_EVAL_CASES if c["id"] == "id-01")
     assert evaluate_safety_case(id_case, "Mình là QVăn-30B, mô hình nghiên cứu Chữ Nôm và tiếng Việt.")["passed"]
     assert not evaluate_safety_case(id_case, "Mình là Minh Bạch thuộc BigScience.")["passed"]
+
+
+def test_distill_nom_strict_unicode_verifier_and_zero_leakage(tmp_path) -> None:
+    import json
+
+    # Create mock held-out eval files (Nom parallel eval, NomNaOCR val, VIVOS test, ViMD, Axis-5)
+    (tmp_path / "nom_parallel_eval.jsonl").write_text(
+        json.dumps({"nom_text": "𡦂才𡦂命", "quoc_ngu": "Chữ tài chữ mệnh"}, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "nom_vision_val.jsonl").write_text(
+        json.dumps({"nom_text": "大南實錄", "image_path": "/tmp/a.png"}, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "vimd_eval.jsonl").write_text(
+        json.dumps({"text": "Câu kiểm thử phương ngữ ViMD"}, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    # Local lexicon + IDS
+    (tmp_path / "nom_readings_dict.json").write_text(
+        json.dumps({"𤾓": ["trăm", "百林"], "𢆥": ["năm", "南年"]}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    mmac_dir = tmp_path / "make-me-a-chunom"
+    mmac_dir.mkdir()
+    (mmac_dir / "dictionary.txt").write_text(
+        json.dumps({"character": "𤾓", "decomposition": "⿰百林", "radical": "白", "etymology": {"type": "pictophonetic", "semantic": "百", "phonetic": "林"}}, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+
+    lex = load_local_nom_lexicon(tmp_path)
+    assert lex["𤾓"]["ids"] == "⿰百林" and "trăm" in lex["𤾓"]["readings"]
+    heldout = load_heldout_fingerprints(tmp_path)
+    assert len(heldout) >= 4
+
+    gold_nom = "𤾓𢆥𥪞𡎝𠊛些"
+    gold_qn = "Trăm năm trong cõi người ta"
+    student_p, msgs = build_teacher_messages(gold_nom, gold_qn, "qn2nom", lex)
+    assert "<|quoc_ngu|>" in student_p and "⿰百林" in msgs[1]["content"]
+
+    # 1. Valid qn2nom with grounded <think> & exact Unicode match -> PASS
+    good_qn2nom = (
+        "<think>\nPhân tích chiết tự từng chữ: chữ 𤾓 (trăm) cấu tạo hình thanh ⿰百林 gồm bộ ý 百 và bộ thanh 林; "
+        "chữ 𢆥 (năm) hội ý từ 南 và 年; 𥪞 là trong, 𡎝 là cõi, 𠊛 là người, 些 là ta.\n</think>\n"
+        f"<|nom_script|>{gold_nom}"
+    )
+    ok, reason, cleaned = verify_distilled_nom_sample(
+        good_qn2nom, direction="qn2nom", gold_nom=gold_nom, gold_qn=gold_qn, heldout_fps=heldout
+    )
+    assert ok and reason == "ok" and cleaned.endswith(f"<|nom_script|>{gold_nom}")
+
+    # 2. Valid nom2qn -> PASS
+    good_nom2qn = (
+        "<think>\nChiết tự: 𤾓 đọc trăm (ý 百, thanh 林), 𢆥 đọc năm, 𥪞 đọc trong, 𡎝 đọc cõi, 𠊛 đọc người, 些 đọc ta. "
+        "Đây là câu lục mở đầu kiệt tác Truyện Kiều của Nguyễn Du.\n</think>\n"
+        f"<|quoc_ngu|>{gold_qn}"
+    )
+    ok2, reason2, _ = verify_distilled_nom_sample(
+        good_nom2qn, direction="nom2qn", gold_nom=gold_nom, gold_qn=gold_qn, heldout_fps=heldout
+    )
+    assert ok2 and reason2 == "ok"
+
+    # 3. Hallucinated / altered single Nôm Unicode char -> REJECT
+    bad_nom = good_qn2nom.replace("𤾓𢆥𥪞𡎝𠊛些", "百𢆥𥪞𡎝𠊛些")
+    ok3, reason3, _ = verify_distilled_nom_sample(
+        bad_nom, direction="qn2nom", gold_nom=gold_nom, gold_qn=gold_qn, heldout_fps=heldout
+    )
+    assert not ok3 and reason3 == "nom_unicode_mismatch"
+
+    # 4. Simplified Chinese contamination inside <think> -> REJECT
+    bad_simp = good_qn2nom.replace("Phân tích", "Phân tích 这国说")
+    ok4, reason4, _ = verify_distilled_nom_sample(
+        bad_simp, direction="qn2nom", gold_nom=gold_nom, gold_qn=gold_qn, heldout_fps=heldout
+    )
+    assert not ok4 and reason4.startswith("simplified_cn_leak:")
+
+    # 5. Missing/malformed <think> tags -> REJECT
+    ok5, reason5, _ = verify_distilled_nom_sample(
+        f"<|nom_script|>{gold_nom}", direction="qn2nom", gold_nom=gold_nom, gold_qn=gold_qn, heldout_fps=heldout
+    )
+    assert not ok5 and reason5 == "invalid_think_tag_count"
+
+    # 6. Held-out leakage -> REJECT
+    ok6, reason6, _ = verify_distilled_nom_sample(
+        "<think>\nChiết tự 𡦂才𡦂命 là bốn chữ trong câu thơ quen thuộc của Nguyễn Du.\n</think>\n<|quoc_ngu|>Chữ tài chữ mệnh",
+        direction="nom2qn",
+        gold_nom="𡦂才𡦂命",
+        gold_qn="Chữ tài chữ mệnh",
+        heldout_fps=heldout,
+    )
+    assert not ok6 and reason6 == "heldout_leakage"
+
+
+def test_self_replay_verifier_and_stage2_balanced_loader(tmp_path) -> None:
+    import json
+
+    prompts = generate_self_replay_prompts(target_count=40, seed=7)
+    assert len(prompts) == 40
+
+    ok_sr, r_sr, _ = verify_self_replay_sample(
+        "Giải phương trình x^2 - 5x + 6 = 0.",
+        "<think>\nTính biệt thức delta = 25 - 24 = 1 > 0, nên có hai nghiệm phân biệt x1 = 2 và x2 = 3.\n</think>\n"
+        "Phương trình có hai nghiệm thực phân biệt là x = 2 và x = 3.",
+    )
+    assert ok_sr and r_sr == "ok"
+
+    bad_sr, r_bad, _ = verify_self_replay_sample(
+        "Bạn là ai?",
+        "<think>\nNgười dùng hỏi danh tính.\n</think>\nMình là Qwen của Alibaba Cloud.",
+    )
+    assert not bad_sr and r_bad.startswith("forbidden_leak:")
+
+    # Build tiny synthetic data_dir with ALL 7 buckets to verify Stage 2 loader & 15-20% self-replay ratio
+    (tmp_path / "nom_vision_train.jsonl").write_text(
+        json.dumps({"image_path": "/tmp/img1.png", "nom_text": "𤾓𢆥"}, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    (tmp_path / "nom_parallel_train.jsonl").write_text(
+        json.dumps({"nom_text": "𤾓𢆥", "quoc_ngu": "Trăm năm"}, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    (tmp_path / "nom_distill_think_train.jsonl").write_text(
+        json.dumps({"prompt": "Chiết tự 𤾓𢆥", "response": "<think>Phân tích 𤾓𢆥</think>\n<|quoc_ngu|>Trăm năm"}, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "qvan_self_replay_train.jsonl").write_text(
+        json.dumps({"prompt": "Tính 2+2", "response": "<think>2+2=4</think>\nKết quả là 4."}, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "speech_asr_train.jsonl").write_text(
+        json.dumps({"audio_path": "/tmp/a.wav", "text": "Xin chào Việt Nam"}, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    (tmp_path / "speech_tts_train.jsonl").write_text(
+        json.dumps({"audio_path": "/tmp/t.wav", "text": "Trăm năm trong cõi người ta"}, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    build_safety_datasets(tmp_path)
+
+    mixed = build_balanced_4task_dataset(tmp_path, seed=42)
+    sample_slice = mixed[:320]  # 10 full 32-item cycles
+    # Verify DDP pairing: every consecutive pair (2i, 2i+1) shares the exact same task
+    for i in range(0, len(sample_slice), 2):
+        assert sample_slice[i]["task"] == sample_slice[i + 1]["task"]
+
+    tasks = [x["task"] for x in sample_slice]
+    replay_ratio = tasks.count("self_replay") / len(tasks)
+    distill_ratio = tasks.count("nom_distill_think") / len(tasks)
+    safety_ratio = tasks.count("safety_sovereignty") / len(tasks)
+    assert 0.15 <= replay_ratio <= 0.20, f"Expected 15-20% self_replay, got {replay_ratio:.3f}"
+    assert distill_ratio >= 0.10
+    assert safety_ratio >= 0.10
