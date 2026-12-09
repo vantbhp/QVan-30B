@@ -30,7 +30,10 @@ DATA_DIR="${DATA_DIR:-/mnt/ramdisk/qvan_data}"
 LOG_DIR="${LOG_DIR:-/opt/dlami/nvme/logs}"
 STAGE1_FINAL="${STAGE1_FINAL:-/opt/dlami/nvme/outputs/qvan_stage1/final}"
 STAGE2_OUT="${STAGE2_OUT:-/opt/dlami/nvme/outputs/qvan_stage2}"
-TEACHER_MODEL="${TEACHER_MODEL:-Qwen/Qwen3.5-122B-A10B-FP8}"
+TEACHER_MODEL="${TEACHER_MODEL:-/mnt/ramdisk/models/Qwen3.5-122B-A10B-FP8}"
+if [ ! -d "$TEACHER_MODEL" ]; then
+  TEACHER_MODEL="Qwen/Qwen3.5-122B-A10B-FP8"
+fi
 BASE_LLM="${BASE_LLM:-/mnt/ramdisk/models/Qwen3.8-27B}"
 AUDIO_ENC="${AUDIO_ENC:-/mnt/ramdisk/models/PhoWhisper-large}"
 TARGET_NOM="${TARGET_NOM:-10000}"
@@ -124,31 +127,39 @@ wait_vllm_ready 8010 "$VLLM_TEACHER_PID"
 stop_vllm_and_verify_zero_vram "$VLLM_TEACHER_PID"
 trap - EXIT
 
-# --- Step 2: Base Qwen3.8-27B Self-Replay (-tp 2) ---
-echo "=== [STEP 2/3] Qwen3.8-27B Self-Replay Generation (-tp 2) ==="
-"${VLLM_VENV}/bin/vllm" serve "$BASE_LLM" \
-  --tensor-parallel-size 2 \
-  --max-model-len 8192 \
-  --gpu-memory-utilization 0.88 \
-  --enable-prefix-caching \
-  --host 127.0.0.1 \
-  --port 8011 \
-  > "$LOG_DIR/vllm_self_replay_27b.log" 2>&1 &
-VLLM_REPLAY_PID=$!
-trap 'kill -TERM $VLLM_REPLAY_PID 2>/dev/null || true' EXIT
+# --- Step 2: Base Qwen3.8-27B Self-Replay (-tp 2, auto-skipped if already >= TARGET_REPLAY) ---
+EXISTING_REPLAY=0
+if [ -f "${DATA_DIR}/qvan_self_replay_train.jsonl" ]; then
+  EXISTING_REPLAY=$(wc -l < "${DATA_DIR}/qvan_self_replay_train.jsonl")
+fi
+if [ "$EXISTING_REPLAY" -ge "$TARGET_REPLAY" ]; then
+  echo "=== [STEP 2/3] SKIP Self-Replay (already have ${EXISTING_REPLAY}/${TARGET_REPLAY} verified samples!) ==="
+else
+  echo "=== [STEP 2/3] Qwen3.8-27B Self-Replay Generation (-tp 2, existing=${EXISTING_REPLAY}) ==="
+  "${VLLM_VENV}/bin/vllm" serve "$BASE_LLM" \
+    --tensor-parallel-size 2 \
+    --max-model-len 8192 \
+    --gpu-memory-utilization 0.88 \
+    --enable-prefix-caching \
+    --host 127.0.0.1 \
+    --port 8011 \
+    > "$LOG_DIR/vllm_self_replay_27b.log" 2>&1 &
+  VLLM_REPLAY_PID=$!
+  trap 'kill -TERM $VLLM_REPLAY_PID 2>/dev/null || true' EXIT
 
-wait_vllm_ready 8011 "$VLLM_REPLAY_PID"
+  wait_vllm_ready 8011 "$VLLM_REPLAY_PID"
 
-"${TRAIN_VENV}/bin/python3" -m data_pipeline.distill_qvan_think \
-  --mode self_replay \
-  --data-dir "$DATA_DIR" \
-  --api-base http://127.0.0.1:8011/v1 \
-  --model "$BASE_LLM" \
-  --target-replay-samples "$TARGET_REPLAY" \
-  --concurrency "$CONCURRENCY" 2>&1 | tee "$LOG_DIR/self_replay_27b.log"
+  "${TRAIN_VENV}/bin/python3" -m data_pipeline.distill_qvan_think \
+    --mode self_replay \
+    --data-dir "$DATA_DIR" \
+    --api-base http://127.0.0.1:8011/v1 \
+    --model "$BASE_LLM" \
+    --target-replay-samples "$TARGET_REPLAY" \
+    --concurrency "$CONCURRENCY" 2>&1 | tee "$LOG_DIR/self_replay_27b.log"
 
-stop_vllm_and_verify_zero_vram "$VLLM_REPLAY_PID"
-trap - EXIT
+  stop_vllm_and_verify_zero_vram "$VLLM_REPLAY_PID"
+  trap - EXIT
+fi
 
 # --- Step 3: Stage 2 Unified 2xH100 DDP Multimodal SFT (Full 188 GB VRAM) ---
 echo "=== [STEP 3/3] Launching Stage 2 DDP Multimodal SFT ==="
