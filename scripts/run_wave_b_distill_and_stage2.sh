@@ -15,6 +15,7 @@ VLLM_VENV="/opt/dlami/nvme/vllm_venv"
 export HF_HOME=/mnt/ramdisk/hf_cache
 export PYTHONPATH=/opt/dlami/nvme/QVan-30B
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+export VLLM_USE_FLASHINFER_SAMPLER=0
 
 ensure_vllm_venv() {
   if [ ! -x "${VLLM_VENV}/bin/vllm" ]; then
