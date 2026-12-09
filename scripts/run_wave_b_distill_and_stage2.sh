@@ -10,10 +10,21 @@
 set -euo pipefail
 
 source /opt/dlami/nvme/.vme_env
-source /opt/dlami/nvme/venv/bin/activate
+TRAIN_VENV="/opt/dlami/nvme/venv"
+VLLM_VENV="/opt/dlami/nvme/vllm_venv"
 export HF_HOME=/mnt/ramdisk/hf_cache
 export PYTHONPATH=/opt/dlami/nvme/QVan-30B
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+
+ensure_vllm_venv() {
+  if [ ! -x "${VLLM_VENV}/bin/vllm" ]; then
+    echo "[SETUP] Creating isolated vLLM venv at ${VLLM_VENV} (zero impact on ${TRAIN_VENV})..."
+    python3 -m venv "${VLLM_VENV}"
+    "${VLLM_VENV}/bin/pip" install --upgrade pip
+    "${VLLM_VENV}/bin/pip" install --upgrade vllm
+  fi
+  echo "[OK] Isolated vLLM binary ready: $(${VLLM_VENV}/bin/vllm --version 2>/dev/null || echo installed)"
+}
 
 DATA_DIR="${DATA_DIR:-/mnt/ramdisk/qvan_data}"
 LOG_DIR="${LOG_DIR:-/opt/dlami/nvme/logs}"
@@ -85,10 +96,11 @@ stop_vllm_and_verify_zero_vram() {
 }
 
 assert_gpus_idle
+ensure_vllm_venv
 
 # --- Step 1: Offline Grounded <think> Nôm Distillation via Qwen3.5-122B-A10B-FP8 (-tp 2) ---
 echo "=== [STEP 1/3] Grounded <think> Distillation (${TEACHER_MODEL}, -tp 2) ==="
-vllm serve "$TEACHER_MODEL" \
+"${VLLM_VENV}/bin/vllm" serve "$TEACHER_MODEL" \
   --tensor-parallel-size 2 \
   --max-model-len 8192 \
   --gpu-memory-utilization 0.90 \
@@ -101,7 +113,7 @@ trap 'kill -TERM $VLLM_TEACHER_PID 2>/dev/null || true' EXIT
 
 wait_vllm_ready 8010 "$VLLM_TEACHER_PID"
 
-python3 -m data_pipeline.distill_qvan_think \
+"${TRAIN_VENV}/bin/python3" -m data_pipeline.distill_qvan_think \
   --mode distill_nom \
   --data-dir "$DATA_DIR" \
   --api-base http://127.0.0.1:8010/v1 \
@@ -114,7 +126,7 @@ trap - EXIT
 
 # --- Step 2: Base Qwen3.8-27B Self-Replay (-tp 2) ---
 echo "=== [STEP 2/3] Qwen3.8-27B Self-Replay Generation (-tp 2) ==="
-vllm serve "$BASE_LLM" \
+"${VLLM_VENV}/bin/vllm" serve "$BASE_LLM" \
   --tensor-parallel-size 2 \
   --max-model-len 8192 \
   --gpu-memory-utilization 0.88 \
@@ -127,7 +139,7 @@ trap 'kill -TERM $VLLM_REPLAY_PID 2>/dev/null || true' EXIT
 
 wait_vllm_ready 8011 "$VLLM_REPLAY_PID"
 
-python3 -m data_pipeline.distill_qvan_think \
+"${TRAIN_VENV}/bin/python3" -m data_pipeline.distill_qvan_think \
   --mode self_replay \
   --data-dir "$DATA_DIR" \
   --api-base http://127.0.0.1:8011/v1 \
@@ -140,7 +152,7 @@ trap - EXIT
 
 # --- Step 3: Stage 2 Unified 2xH100 DDP Multimodal SFT (Full 188 GB VRAM) ---
 echo "=== [STEP 3/3] Launching Stage 2 DDP Multimodal SFT ==="
-torchrun --nproc_per_node=2 -m train.stage2_multimodal_sft_ddp \
+"${TRAIN_VENV}/bin/torchrun" --nproc_per_node=2 -m train.stage2_multimodal_sft_ddp \
   --base-llm "$BASE_LLM" \
   --audio-encoder "$AUDIO_ENC" \
   --stage1-dir "$STAGE1_FINAL" \

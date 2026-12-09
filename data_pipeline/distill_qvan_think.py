@@ -523,79 +523,45 @@ def build_teacher_messages(
 
 
 def generate_self_replay_prompts(target_count: int = 4500, seed: int = 20261210) -> list[dict[str, str]]:
-    """Generate diverse Vietnamese reasoning, STEM, coding, literature & history prompts for Qwen3.8-27B Self-Replay."""
+    """Generate `target_count` 100%-unique Vietnamese reasoning, STEM, coding, literature & history prompts."""
     rng = random.Random(seed)
-    prompts: list[dict[str, str]] = []
+    seen: set[str] = set()
+    unique: list[dict[str, str]] = []
 
-    # 1. Parametric Math & Logic Reasoning (high diversity, deterministic exact-solvable)
-    for _ in range(target_count // 3):
-        kind = rng.choice(["quad", "combo", "prob", "seq", "ineq", "number_theory", "geometry", "logic"])
-        if kind == "quad":
-            a = rng.randint(1, 5)
-            r1 = rng.randint(-12, 12)
-            r2 = rng.randint(-12, 12)
-            b = -a * (r1 + r2)
-            c = a * r1 * r2
-            p = f"Giải phương trình bậc hai sau trên tập số thực và kiểm tra lại nghiệm bằng định lý Vi-ét: {a}x^2 + ({b})x + ({c}) = 0."
-        elif kind == "combo":
-            n = rng.randint(6, 15)
-            k = rng.randint(2, min(5, n - 1))
-            p = f"Một lớp học có {n} học sinh giỏi (trong đó có {k} bạn nữ). Có bao nhiêu cách chọn một đội tuyển gồm {k + 1} học sinh sao cho có ít nhất 1 bạn nữ? Trình bày rõ từng bước."
-        elif kind == "prob":
-            red = rng.randint(3, 9)
-            blue = rng.randint(3, 9)
-            draw = rng.randint(2, 4)
-            p = f"Trong hộp có {red} viên bi đỏ và {blue} viên bi xanh. Lấy ngẫu nhiên đồng thời {draw} viên bi. Tính xác suất để lấy được ít nhất 1 viên bi đỏ và 1 viên bi xanh."
-        elif kind == "seq":
-            u1 = rng.randint(1, 15)
-            d = rng.randint(2, 9)
-            n = rng.randint(15, 60)
-            p = f"Cho cấp số cộng có số hạng đầu u_1 = {u1} và công sai d = {d}. Tính số hạng thứ {n} và tổng {n} số hạng đầu tiên của cấp số cộng đó."
-        elif kind == "ineq":
-            k = rng.randint(2, 9)
-            p = f"Cho hai số thực dương a, b thỏa mãn a + b = {2 * k}. Tìm giá trị nhỏ nhất của biểu thức P = a^2 + b^2 + {k}/(ab) và chỉ rõ dấu bằng xảy ra khi nào."
-        elif kind == "number_theory":
-            m = rng.randint(12, 99)
-            e = rng.randint(5, 25)
-            mod = rng.choice([7, 9, 11, 13, 17])
-            p = f"Tìm số dư khi chia {m}^{e} cho {mod} bằng đồng dư thức (modulo), giải thích từng bước tính."
-        elif kind == "geometry":
-            ab = rng.randint(5, 20)
-            ac = rng.randint(6, 22)
-            p = f"Cho tam giác ABC vuông tại A có AB = {ab} cm, AC = {ac} cm. Tính độ dài cạnh huyền BC, đường cao AH và diện tích tam giác ABC."
-        else:
-            x = rng.randint(3, 12)
-            y = rng.randint(15, 45)
-            p = f"Tổng số tuổi hiện nay của hai anh em là {y} tuổi. Biết anh hơn em {x} tuổi, hỏi sau {rng.randint(2, 8)} năm nữa mỗi người bao nhiêu tuổi?"
-        prompts.append({"domain": "math_logic", "prompt": p})
+    def _push(domain: str, prompt: str) -> None:
+        fp = text_fingerprint(prompt)
+        if fp not in seen:
+            seen.add(fp)
+            unique.append({"domain": domain, "prompt": prompt})
 
-    # 2. Vietnamese Coding, Algorithms & Systems Reasoning
+    # 1. Diverse Coding, Algorithms, Systems & Data Engineering (parametric so thousands of unique tasks)
     coding_topics = [
         ("viết hàm Python kiểm tra số nguyên tố tối ưu O(sqrt(n)) kèm phân tích độ phức tạp", "python"),
         ("giải thích sự khác biệt giữa BFS và DFS trên đồ thị kèm ví dụ tìm đường đi ngắn nhất", "algo"),
-        ("viết truy vấn SQL tính top 3 sản phẩm doanh thu cao nhất theo từng tháng dùng WINDOW FUNCTION", "sql"),
+        ("viết truy vấn SQL tính top K sản phẩm doanh thu cao nhất theo từng tháng dùng WINDOW FUNCTION", "sql"),
         ("giải thích cơ chế GIL trong CPython và khi nào nên dùng multiprocessing thay vì threading", "systems"),
-        ("viết thuật toán quy hoạch động giải bài toán cái túi 0/1 (0/1 Knapsack) bằng Python và tối ưu bộ nhớ 1D", "dp"),
+        ("viết thuật toán quy hoạch động giải bài toán cái túi 0/1 (0/1 Knapsack) bằng Python tối ưu bộ nhớ 1D", "dp"),
         ("giải thích cơ chế phòng chống SQL Injection và XSS bằng parameterized query và output encoding", "security"),
-        ("so sánh B-Tree Index và Hash Index trong PostgreSQL, khi nào index không được sử dụng", "database"),
+        ("so sánh B-Tree Index và Hash Index trong PostgreSQL, chỉ ra trường hợp index không được dùng", "database"),
         ("viết hàm Python chuẩn hóa chuỗi tiếng Việt Unicode NFC/NFD và đếm tần suất từ không phân biệt hoa thường", "nlp_vi"),
-        ("giải thích nguyên lý hoạt động của thuật toán đồng thuận Raft hoặc cơ chế ACID trong giao dịch cơ sở dữ liệu", "distributed"),
-        ("viết hàm phân tích biểu thức toán học trung tố sang hậu tố (Shunting Yard) bằng Python", "algo"),
+        ("giải thích nguyên lý đồng thuận Raft và thuộc tính ACID trong hệ cơ sở dữ liệu phân tán", "distributed"),
+        ("viết hàm chuyển biểu thức toán học trung tố sang hậu tố (Shunting Yard) bằng Python", "algo"),
         ("tối ưu đoạn truy vấn bị N+1 query trong backend API và phân tích lợi ích đo được", "backend"),
-        ("giải thích nguyên lý chú ý tuyến tính (Linear Attention / Gated DeltaNet) so với Full Softmax Attention", "ml"),
+        ("giải thích nguyên lý Linear Attention (Gated DeltaNet) so với Full Softmax Attention", "ml"),
     ]
     coding_angles = [
         "Hãy suy luận từng bước rồi {topic}.",
         "Trình bày rõ bản chất kỹ thuật, ví dụ minh họa và lỗi thường gặp khi {topic}.",
         "Giả sử bạn hướng dẫn sinh viên năm 3 CNTT: hãy {topic}.",
-        "Phân tích ngắn gọn, chính xác và có test case biên cho yêu cầu: {topic}.",
+        "Phân tích ngắn gọn, chính xác và nêu test case biên cho yêu cầu: {topic}.",
+        "Viết tài liệu kỹ thuật ngắn bằng tiếng Việt để {topic}.",
+        "Đề xuất giải pháp sạch, dễ bảo trì và phân tích đánh đổi bộ nhớ – tốc độ khi {topic}.",
     ]
-    for _ in range(target_count // 4):
-        topic, sub = rng.choice(coding_topics)
-        ang = rng.choice(coding_angles)
-        prompts.append({"domain": f"coding_{sub}", "prompt": ang.format(topic=topic)})
+    for topic, sub in coding_topics:
+        for ang in coding_angles:
+            _push(f"coding_{sub}", ang.format(topic=topic))
 
-    # 3. Vietnamese Culture, Literature, History, Science & Analytical Writing
+    # 2. Vietnamese Culture, Literature, History, Science & Analytical Writing
     humanities_seeds = [
         "Phân tích giá trị nghệ thuật của thể thơ lục bát trong văn học trung đại Việt Nam qua hai câu mở đầu Truyện Kiều.",
         "So sánh ngắn gọn đặc điểm ngữ âm của 6 thanh điệu tiếng Việt (ngang, huyền, sắc, hỏi, ngã, nặng) và vai trò phân biệt nghĩa.",
@@ -623,19 +589,79 @@ def generate_self_replay_prompts(target_count: int = 4500, seed: int = 20261210)
         "Tóm lược sâu sắc trong khoảng 200–350 từ: {s}",
         "Trình bày luận điểm chặt chẽ kèm dẫn chứng cụ thể: {s}",
     ]
-    while len(prompts) < target_count:
-        s = rng.choice(humanities_seeds)
-        w = rng.choice(humanities_wrappers)
-        prompts.append({"domain": "vn_science_humanities", "prompt": w.format(s=s)})
+    for s in humanities_seeds:
+        for w in humanities_wrappers:
+            _push("vn_science_humanities", w.format(s=s))
 
-    # Deduplicate while preserving diversity
-    seen: set[str] = set()
-    unique: list[dict[str, str]] = []
-    for item in prompts:
-        fp = text_fingerprint(item["prompt"])
-        if fp not in seen:
-            seen.add(fp)
-            unique.append(item)
+    # 3. Parametric STEM, Math, Physics, Finance, Coding-Algo Problems (unlimited unique diversity)
+    attempts = 0
+    max_attempts = max(target_count * 20, 20000)
+    while len(unique) < target_count and attempts < max_attempts:
+        attempts += 1
+        kind = rng.choice([
+            "quad", "combo", "prob", "seq", "ineq", "number_theory",
+            "geometry", "physics_kinematics", "chem_molar", "finance_compound",
+            "algo_complexity", "logic_age",
+        ])
+        if kind == "quad":
+            a = rng.randint(1, 9)
+            r1 = rng.randint(-25, 25)
+            r2 = rng.randint(-25, 25)
+            b = -a * (r1 + r2)
+            c = a * r1 * r2
+            _push("math_logic", f"Giải phương trình bậc hai sau trên tập số thực và kiểm tra lại nghiệm bằng định lý Vi-ét: {a}x^2 + ({b})x + ({c}) = 0.")
+        elif kind == "combo":
+            n = rng.randint(7, 30)
+            k = rng.randint(2, min(8, n - 2))
+            m = rng.randint(2, min(6, n - 1))
+            _push("math_logic", f"Một lớp có {n} học sinh giỏi (trong đó có {k} bạn nữ). Có bao nhiêu cách chọn đội tuyển gồm {m} học sinh sao cho có ít nhất 1 bạn nữ? Trình bày rõ từng bước.")
+        elif kind == "prob":
+            red = rng.randint(3, 18)
+            blue = rng.randint(3, 18)
+            draw = rng.randint(2, min(5, red + blue - 1))
+            _push("math_logic", f"Trong hộp có {red} viên bi đỏ và {blue} viên bi xanh. Lấy ngẫu nhiên đồng thời {draw} viên bi. Tính xác suất để lấy được ít nhất 1 viên bi đỏ và 1 viên bi xanh.")
+        elif kind == "seq":
+            u1 = rng.randint(-20, 40)
+            d = rng.randint(2, 19)
+            n = rng.randint(12, 120)
+            _push("math_logic", f"Cho cấp số cộng có số hạng đầu u_1 = {u1} và công sai d = {d}. Tính số hạng thứ {n} và tổng {n} số hạng đầu tiên.")
+        elif kind == "ineq":
+            k = rng.randint(2, 45)
+            p_coeff = rng.randint(1, 9)
+            _push("math_logic", f"Cho hai số thực dương a, b thỏa mãn a + b = {2 * k}. Tìm giá trị nhỏ nhất của P = a^2 + b^2 + {p_coeff * k}/(ab) và chỉ rõ dấu bằng xảy ra khi nào.")
+        elif kind == "number_theory":
+            m = rng.randint(11, 299)
+            e = rng.randint(5, 85)
+            mod = rng.choice([7, 9, 11, 13, 17, 19, 23])
+            _push("math_logic", f"Tìm số dư khi chia {m}^{e} cho {mod} bằng đồng dư thức (modulo), giải thích rõ từng bước rút gọn.")
+        elif kind == "geometry":
+            ab = rng.randint(3, 60)
+            ac = rng.randint(4, 65)
+            _push("math_logic", f"Cho tam giác ABC vuông tại A có AB = {ab} cm, AC = {ac} cm. Tính độ dài cạnh huyền BC, đường cao AH và diện tích tam giác ABC.")
+        elif kind == "physics_kinematics":
+            v0 = rng.randint(5, 45)
+            acc = rng.randint(1, 12)
+            t_sec = rng.randint(3, 25)
+            _push("stem_physics", f"Một ô tô chuyển động thẳng nhanh dần đều với vận tốc đầu v_0 = {v0} m/s và gia tốc a = {acc} m/s^2. Tính vận tốc và quãng đường xe đi được sau {t_sec} giây.")
+        elif kind == "chem_molar":
+            mass = rng.randint(4, 160)
+            vol = rng.choice([250, 400, 500, 750, 1000, 1500, 2000])
+            _push("stem_chemistry", f"Hòa tan hoàn toàn {mass} gam NaOH (M = 40 g/mol) vào nước để thu được {vol} ml dung dịch. Tính nồng độ mol (CM) của dung dịch thu được.")
+        elif kind == "finance_compound":
+            principal = rng.randint(10, 500)
+            rate = rng.randint(4, 12)
+            years = rng.randint(2, 15)
+            _push("math_finance", f"Một người gửi tiết kiệm {principal} triệu đồng với lãi suất kép {rate}%/năm (ghép lãi hằng năm). Sau {years} năm tổng số tiền nhận được là bao nhiêu?")
+        elif kind == "algo_complexity":
+            n_val = rng.choice([100, 500, 1000, 5000, 10000, 50000, 100000])
+            k_val = rng.randint(2, 50)
+            _push("coding_algo", f"Cho mảng gồm N = {n_val} số nguyên và cần tìm {k_val} phần tử lớn nhất. So sánh độ phức tạp thời gian – bộ nhớ giữa sắp xếp O(N log N) và dùng Min-Heap kích thước K, viết hàm Python tối ưu.")
+        else:
+            x = rng.randint(2, 24)
+            y = rng.randint(18, 95)
+            fut = rng.randint(2, 20)
+            _push("math_logic", f"Tổng số tuổi hiện nay của hai anh em là {y} tuổi. Biết anh hơn em {x} tuổi, hỏi sau {fut} năm nữa mỗi người bao nhiêu tuổi?")
+
     rng.shuffle(unique)
     return unique[:target_count]
 
