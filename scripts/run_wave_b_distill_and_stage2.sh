@@ -36,8 +36,8 @@ if [ ! -d "$TEACHER_MODEL" ]; then
 fi
 BASE_LLM="${BASE_LLM:-/mnt/ramdisk/models/Qwen3.8-27B}"
 AUDIO_ENC="${AUDIO_ENC:-/mnt/ramdisk/models/PhoWhisper-large}"
-TARGET_NOM="${TARGET_NOM:-10000}"
-TARGET_REPLAY="${TARGET_REPLAY:-4000}"
+TARGET_NOM="${TARGET_NOM:-12000}"
+TARGET_REPLAY="${TARGET_REPLAY:-6000}"
 CONCURRENCY="${CONCURRENCY:-48}"
 
 mkdir -p "$LOG_DIR" "$STAGE2_OUT"
