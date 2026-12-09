@@ -41,16 +41,30 @@ PY=/opt/dlami/nvme/venv/bin/python
 PIP=/opt/dlami/nvme/venv/bin/pip
 "$PIP" install -q --upgrade pip setuptools wheel ninja packaging
 
-# Core ML stack
-"$PIP" install -q torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu126 || \
-  "$PIP" install -q torch torchvision torchaudio
-"$PIP" install -q "transformers>=5.0.0" "peft>=0.15.0" "accelerate>=1.0.0" "datasets>=3.0.0" \
+# Core ML stack — upgrade ALL relevant libraries to latest versions for Hopper H100 speed
+"$PIP" install -q --upgrade torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu128 || \
+  "$PIP" install -q --upgrade torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu126 || \
+  "$PIP" install -q --upgrade torch torchvision torchaudio
+"$PIP" install -q --upgrade "transformers>=5.0.0" "peft>=0.15.0" "accelerate>=1.0.0" "datasets>=3.0.0" \
   "huggingface_hub[hf_xet]" "jinja2>=3.1.6" bitsandbytes soundfile scipy librosa pillow \
-  einops timm open-clip-torch httpx pyyaml tqdm pytest fastapi uvicorn nvidia-modelopt
+  einops timm open-clip-torch httpx pyyaml tqdm pytest fastapi uvicorn nvidia-modelopt \
+  flash-linear-attention triton
 
-# Hopper sm_90 Mamba-2 fused kernels for Phase 1 VME-A3B-Large-1.1
-TORCH_CUDA_ARCH_LIST="9.0" "$PIP" install -q --no-build-isolation causal-conv1d || true
-MAMBA_SKIP_CUDA_BUILD=TRUE "$PIP" install -q --no-build-isolation mamba-ssm || true
+# Hopper sm_90 Mamba-2 fused kernels (latest) for Phase 1 VME-A3B-Large-1.1
+TORCH_CUDA_ARCH_LIST="9.0" "$PIP" install -q --upgrade --no-build-isolation causal-conv1d || true
+MAMBA_SKIP_CUDA_BUILD=TRUE "$PIP" install -q --upgrade --no-build-isolation mamba-ssm || true
+
+# Print verified installed versions
+"$PY" -c '
+import importlib
+for m in ["torch", "transformers", "peft", "accelerate", "datasets", "triton", "bitsandbytes", "modelopt", "causal_conv1d", "mamba_ssm", "fla"]:
+    try:
+        mod = importlib.import_module(m)
+        ver = getattr(mod, "__version__", "installed")
+        print(f"VERSION {m}: {ver}")
+    except Exception as e:
+        print(f"VERSION {m}: unavailable ({e})")
+'
 
 # 5. Build llama.cpp CUDA sm_90 on 128 vCPU (< 60s)
 if [ ! -x /opt/dlami/nvme/llama.cpp/build/bin/llama-server ]; then
@@ -62,8 +76,17 @@ if [ ! -x /opt/dlami/nvme/llama.cpp/build/bin/llama-server ]; then
   cmake --build /opt/dlami/nvme/llama.cpp/build -j 64 --target llama-server llama-quantize llama-cli
 fi
 
-# 6. Download NomNaTong (MIT) font for rare Chữ Nôm Ext B-F synthetic pages
+# 6. Download NomNaTong (MIT) + TKYKmori Minh-Nguyen & Gothic-Nguyen (SIL OFL 1.1) for multi-style Chữ Nôm OCR
 curl -sL -o /mnt/ramdisk/fonts/NomNaTong-Regular.ttf \
   "https://github.com/nomfoundation/font/raw/master/NomNaTong-Regular.ttf" || true
+curl -sL -o /mnt/ramdisk/fonts/Minh-Nguyen-Regular.ttf \
+  "https://raw.githubusercontent.com/TKYKmori/Minh-Nguyen/main/Minh%20Nguyen%20Regular.ttf" || true
+curl -sL -o /mnt/ramdisk/fonts/Minh-Nguyen-Bold.ttf \
+  "https://raw.githubusercontent.com/TKYKmori/Minh-Nguyen/main/Minh%20Nguyen%20Bold.ttf" || true
+curl -sL -o /mnt/ramdisk/fonts/Minh-Nguyen-Light.ttf \
+  "https://raw.githubusercontent.com/TKYKmori/Minh-Nguyen/main/Minh%20Nguyen%20Light.ttf" || true
+curl -sL -o /mnt/ramdisk/fonts/Gothic-Nguyen-Regular.ttf \
+  "https://raw.githubusercontent.com/TKYKmori/Gothic-Nguyen/main/Gothic%20Nguyen%20Regular.ttf" || true
+ls -lh /mnt/ramdisk/fonts/ || true
 
 echo "[$(date -u +%FT%TZ)] === WAVE 0 BOOTSTRAP COMPLETE ==="

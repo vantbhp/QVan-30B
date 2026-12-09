@@ -15,7 +15,9 @@ This product includes software, pretrained weights, and architectural components
 4. OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano (Apache License 2.0)
    Copyright OpenMOSS Team (https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano)
 
-5. NomNaTong Font (MIT License) for synthetic rare CJK Ext B-F woodblock rendering.
+5. Open-License Han-Nôm Fonts for multi-style synthetic OCR rendering (images only, raw fonts not sold):
+   - NomNaTong (MIT License, Vietnamese Nôm Preservation Foundation)
+   - Minh Nguyen & Gothic Nguyen (SIL Open Font License 1.1, TKYKmori / Han-Nom Revival Committee of Vietnam — UBPSHNVN, based on Source Han Serif / Source Han Sans)
 
 Academic Dataset Citations & Non-Commercial Research Acknowledgments:
 - PhoAudiobook (ACL 2025, arXiv:2506.01322) — used strictly for non-commercial research/educational training; raw audio is NOT redistributed.

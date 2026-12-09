@@ -131,14 +131,22 @@ def _render_worker(task: tuple[int, str, str, str, str, bool]) -> dict[str, Any]
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Generate parallel synthetic Chữ Nôm woodblock OCR pages.")
+    ap = argparse.ArgumentParser(description="Generate parallel synthetic Chữ Nôm woodblock/printed OCR pages.")
     ap.add_argument("--pairs-jsonl", required=True, help="JSONL with {nom_text, quoc_ngu} pairs")
-    ap.add_argument("--font-path", default="", help="Path to NomNaTong-Regular.ttf (MIT)")
+    ap.add_argument("--font-path", default="", help="Single TTF font path OR directory containing multiple TTF fonts (NomNaTong, Minh-Nguyen, Gothic-Nguyen)")
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--out-jsonl", required=True)
     ap.add_argument("--max-samples", type=int, default=20000)
     ap.add_argument("--workers", type=int, default=32)
     args = ap.parse_args()
+
+    font_paths: list[str] = []
+    if args.font_path:
+        fp = Path(args.font_path)
+        if fp.is_dir():
+            font_paths = sorted(str(p) for p in fp.glob("*.ttf") if p.stat().st_size > 100_000)
+        elif fp.is_file():
+            font_paths = [str(fp)]
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -153,7 +161,8 @@ def main() -> int:
             if not nom or not qn or len(nom) > 80:
                 continue
             vertical = (i % 5) != 0  # 80% traditional vertical RTL woodblocks, 20% horizontal
-            tasks.append((len(tasks), nom, qn, args.font_path, str(out_dir), vertical))
+            chosen_font = font_paths[len(tasks) % len(font_paths)] if font_paths else ""
+            tasks.append((len(tasks), nom, qn, chosen_font, str(out_dir), vertical))
 
     out_jsonl = Path(args.out_jsonl)
     out_jsonl.parent.mkdir(parents=True, exist_ok=True)
