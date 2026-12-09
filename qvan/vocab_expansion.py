@@ -176,8 +176,9 @@ def expand_tokenizer_and_embeddings(
     input_emb = model.get_input_embeddings()
     orig_vocab_rows = int(input_emb.weight.shape[0])
 
-    specials = [t for t in (control_tokens if control_tokens is not None else CONTROL_TOKENS) if t not in tokenizer.get_vocab()]
-    nom_to_add = [c for c in new_nom_chars if c not in tokenizer.get_vocab()]
+    base_vocab = tokenizer.get_vocab()
+    specials = [t for t in (control_tokens if control_tokens is not None else CONTROL_TOKENS) if t not in base_vocab]
+    nom_to_add = [c for c in new_nom_chars if c not in base_vocab]
 
     # Capture base-tokenizer mean vectors BEFORE adding new tokens (so fallback encode uses old vocab)
     in_w = input_emb.weight.detach()
