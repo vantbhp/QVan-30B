@@ -107,6 +107,8 @@ echo "=== [STEP 1/3] Grounded <think> Distillation (${TEACHER_MODEL}, -tp 2) ===
 "${VLLM_VENV}/bin/vllm" serve "$TEACHER_MODEL" \
   --tensor-parallel-size 2 \
   --max-model-len 8192 \
+  --max-num-seqs 128 \
+  --language-model-only \
   --gpu-memory-utilization 0.90 \
   --enable-prefix-caching \
   --host 127.0.0.1 \
@@ -140,6 +142,8 @@ else
   "${VLLM_VENV}/bin/vllm" serve "$BASE_LLM" \
     --tensor-parallel-size 2 \
     --max-model-len 8192 \
+    --max-num-seqs 128 \
+    --language-model-only \
     --gpu-memory-utilization 0.88 \
     --enable-prefix-caching \
     --host 127.0.0.1 \
