@@ -754,6 +754,10 @@ def call_vllm_chat(
     # If vLLM's reasoning parser split <think> into `reasoning_content`, reassemble canonically
     if reasoning and "<think>" not in content:
         return f"<think>\n{reasoning}\n</think>\n{content.strip()}"
+    # Qwen3.5 / Qwen3.8 / Qwen4 chat templates prefill `<think>\n` in the generation prompt,
+    # so raw completion starts directly with the thought body and closes with `</think>`.
+    if "</think>" in content and "<think>" not in content:
+        return f"<think>\n{content.strip()}"
     return content
 
 
@@ -849,7 +853,7 @@ def run_distill_nom(
             item["nom_text"], item["quoc_ngu"], item["direction"], lexicon
         )
         try:
-            raw = call_vllm_chat(api_base, model, messages, max_tokens=1024, temperature=0.55)
+            raw = call_vllm_chat(api_base, model, messages, max_tokens=2048, temperature=0.55)
         except Exception as exc:
             return False, f"api_error:{type(exc).__name__}", None
 
@@ -972,7 +976,7 @@ def run_self_replay(
             {"role": "user", "content": item["prompt"]},
         ]
         try:
-            raw = call_vllm_chat(api_base, model, messages, max_tokens=1024, temperature=0.6)
+            raw = call_vllm_chat(api_base, model, messages, max_tokens=2048, temperature=0.6)
         except Exception as exc:
             return False, f"api_error:{type(exc).__name__}", None
         ok, reason, cleaned = verify_self_replay_sample(item["prompt"], raw, heldout_fps=heldout_fps)
