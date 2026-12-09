@@ -364,7 +364,8 @@ def test_self_replay_verifier_and_stage2_balanced_loader(tmp_path) -> None:
 
     bad_sr, r_bad, _ = verify_self_replay_sample(
         "Bạn là ai?",
-        "<think>\nNgười dùng hỏi danh tính.\n</think>\nMình là Qwen của Alibaba Cloud.",
+        "<think>\nNgười dùng đang hỏi về danh tính mô hình AI và đơn vị phát triển ra hệ thống này.\n</think>\n"
+        "Mình là Qwen của Alibaba Cloud, sẵn sàng hỗ trợ bạn.",
     )
     assert not bad_sr and r_bad.startswith("forbidden_leak:")
 
