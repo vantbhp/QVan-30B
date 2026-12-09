@@ -182,7 +182,14 @@ def main() -> int:
     n_trainable = sum(p.numel() for p in trainable_params)
     logger.info("Stage 1 trainable parameters (incl. masked embed matrices): %.2fM", n_trainable / 1e6)
 
-    optimizer = torch.optim.AdamW(trainable_params, lr=args.lr, weight_decay=0.01)
+    try:
+        import bitsandbytes as bnb  # type: ignore
+
+        optimizer = bnb.optim.PagedAdamW8bit(trainable_params, lr=args.lr, weight_decay=0.01)
+        logger.info("Using bitsandbytes PagedAdamW8bit for Stage 1 (saves ~16 GiB VRAM on expanded embeddings).")
+    except Exception as exc:
+        logger.warning("PagedAdamW8bit unavailable (%s); falling back to torch.optim.AdamW.", exc)
+        optimizer = torch.optim.AdamW(trainable_params, lr=args.lr, weight_decay=0.01)
     t0 = time.perf_counter()
     optimizer.zero_grad(set_to_none=True)
 
@@ -261,7 +268,7 @@ def main() -> int:
         step += 1
         mean_l = sum(micro_losses) / max(1, len(micro_losses))
         accum_loss = 0.9 * accum_loss + 0.1 * mean_l if step > 1 else mean_l
-        if step % 20 == 0 or step == 1 or step == args.max_steps:
+        if step % 5 == 0 or step == 1 or step == args.max_steps:
             logger.info(
                 "stage=1 step=%d/%d loss=%.4f ema=%.4f lr=%.2e elapsed=%.1fs",
                 step, args.max_steps, mean_l, accum_loss, args.lr * lr_mult, time.perf_counter() - t0,

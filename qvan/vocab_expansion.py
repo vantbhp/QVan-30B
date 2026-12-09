@@ -289,9 +289,8 @@ def register_frozen_vocab_grad_mask(
         def _mask_hook(grad: torch.Tensor, cut: int = freeze_before_idx) -> torch.Tensor:
             if grad is None or cut <= 0:
                 return grad
-            masked = grad.clone()
-            masked[:cut].zero_()
-            return masked
+            grad[:cut].zero_()
+            return grad
 
         handles.append(w.register_hook(_mask_hook))
 
