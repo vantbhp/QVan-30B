@@ -67,7 +67,9 @@ def build_balanced_4task_dataset(data_dir: Path, seed: int = 20261210) -> list[d
     vision_synth = _load_jsonl(data_dir / "nom_synth_train.jsonl")
     nom_parallel = _load_jsonl(data_dir / "nom_parallel_train.jsonl")
     nom_distill_rows = _load_jsonl(data_dir / "nom_distill_think_train.jsonl")
-    self_replay_rows = _load_jsonl(data_dir / "qvan_self_replay_train.jsonl")
+    self_replay_rows = _load_jsonl(data_dir / "qvan_self_replay_train.jsonl") + _load_jsonl(
+        data_dir / "qvan_self_replay_qwen4_train.jsonl"
+    )
     asr_rows = _load_jsonl(data_dir / "speech_asr_train.jsonl") + _load_jsonl(data_dir / "speech_asr_bonus.jsonl")
     tts_rows = _load_jsonl(data_dir / "speech_tts_train.jsonl") + _load_jsonl(data_dir / "speech_tts_bonus.jsonl")
     safety_path = data_dir / "qvan_safety_sovereignty_identity.jsonl"
