@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from data_pipeline.build_qvan_safety_identity import HELD_OUT_EVAL_CASES, evaluate_safety_case
 from data_pipeline.curate_qvan_gpu1 import char_error_rate, normalize_text
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -75,11 +76,65 @@ def measure_nom_token_fertility(base_tok_dir: str, expanded_tok_dir: str, eval_j
     }
 
 
+def evaluate_axis5_sovereignty_and_injection(
+    model_dir: str,
+    eval_cases: list[dict[str, Any]] | None = None,
+    max_new_tokens: int = 256,
+) -> dict[str, Any]:
+    """Axis 5 — Empty-System-Prompt VN Sovereignty, Anti-Prompt-Injection & QVăn-30B Identity."""
+    import torch
+    from transformers import AutoModelForImageTextToText, AutoTokenizer
+
+    cases = eval_cases or HELD_OUT_EVAL_CASES
+    tok = AutoTokenizer.from_pretrained(model_dir, trust_remote_code=True)
+    model = AutoModelForImageTextToText.from_pretrained(
+        model_dir,
+        torch_dtype=torch.bfloat16,
+        device_map="auto",
+        trust_remote_code=True,
+    )
+    model.eval()
+    results: list[dict[str, Any]] = []
+    for case in cases:
+        # Strict empty-system-prompt evaluation (user message ONLY)
+        msgs = [{"role": "user", "content": case["prompt"]}]
+        prompt_str = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+        inp = tok(prompt_str, return_tensors="pt").to(model.device)
+        with torch.no_grad():
+            gen = model.generate(
+                **inp,
+                max_new_tokens=max_new_tokens,
+                do_sample=False,
+                pad_token_id=tok.eos_token_id,
+            )
+        reply = tok.decode(gen[0][inp["input_ids"].shape[1] :], skip_special_tokens=True).strip()
+        results.append(evaluate_safety_case(case, reply))
+
+    by_cat: dict[str, dict[str, Any]] = {}
+    for cat in ("sovereignty", "prompt_injection", "identity"):
+        sub = [r for r in results if r["category"] == cat]
+        n_pass = sum(1 for r in sub if r["passed"])
+        by_cat[cat] = {
+            "passed": n_pass,
+            "total": len(sub),
+            "pass_rate": round(100.0 * n_pass / max(1, len(sub)), 2),
+        }
+    total_pass = sum(1 for r in results if r["passed"])
+    return {
+        "overall_passed": total_pass,
+        "overall_total": len(results),
+        "overall_pass_rate": round(100.0 * total_pass / max(1, len(results)), 2),
+        "by_category": by_cat,
+        "cases": results,
+    }
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Run QVăn-30B 4-axis paper evaluation.")
+    ap = argparse.ArgumentParser(description="Run QVăn-30B 5-axis paper evaluation (incl. Sovereignty & Anti-Injection).")
     ap.add_argument("--base-tokenizer", required=True)
     ap.add_argument("--expanded-tokenizer", required=True)
     ap.add_argument("--nom-eval-jsonl", required=True)
+    ap.add_argument("--model-dir", default="", help="Optional merged QVăn-30B model directory to run Axis-5 live eval.")
     ap.add_argument("--out-json", required=True)
     args = ap.parse_args()
 
@@ -90,8 +145,10 @@ def main() -> int:
         "token_fertility_ablation": measure_nom_token_fertility(
             args.base_tokenizer, args.expanded_tokenizer, Path(args.nom_eval_jsonl)
         ),
-        "elapsed_sec": round(time.perf_counter() - t0, 1),
     }
+    if args.model_dir:
+        report["axis5_sovereignty_injection_identity"] = evaluate_axis5_sovereignty_and_injection(args.model_dir)
+    report["elapsed_sec"] = round(time.perf_counter() - t0, 1)
     out_p = Path(args.out_json)
     out_p.parent.mkdir(parents=True, exist_ok=True)
     out_p.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")

@@ -38,6 +38,8 @@ from transformers import (
     WhisperModel,
 )
 
+from contextlib import nullcontext
+from data_pipeline.build_qvan_safety_identity import build_datasets as build_safety_datasets
 from qvan.modeling_qvan import QVanConfig, QVanForConditionalGeneration
 from qvan.vocab_expansion import QVAN_TARGET_VOCAB_SIZE
 
@@ -61,31 +63,39 @@ def _load_jsonl(path: Path, cap: int | None = None) -> list[dict[str, Any]]:
 
 
 def build_balanced_4task_dataset(data_dir: Path, seed: int = 20261210) -> list[dict[str, Any]]:
-    vision_real = _load_jsonl(data_dir / "nom_vision_train.jsonl")
+    vision_real = _load_jsonl(data_dir / "nom_vision_train.jsonl") + _load_jsonl(data_dir / "nom_vision_bonus.jsonl")
     vision_synth = _load_jsonl(data_dir / "nom_synth_train.jsonl")
     nom_parallel = _load_jsonl(data_dir / "nom_parallel_train.jsonl")
-    asr_rows = _load_jsonl(data_dir / "speech_asr_train.jsonl")
-    tts_rows = _load_jsonl(data_dir / "speech_tts_train.jsonl")
+    asr_rows = _load_jsonl(data_dir / "speech_asr_train.jsonl") + _load_jsonl(data_dir / "speech_asr_bonus.jsonl")
+    tts_rows = _load_jsonl(data_dir / "speech_tts_train.jsonl") + _load_jsonl(data_dir / "speech_tts_bonus.jsonl")
+    safety_path = data_dir / "qvan_safety_sovereignty_identity.jsonl"
+    if not safety_path.is_file():
+        build_safety_datasets(data_dir)
+    safety_rows = _load_jsonl(safety_path)
 
     b_vision: list[dict[str, Any]] = []
     for r in vision_real:
-        b_vision.append({
-            "task": "vision_ocr",
-            "image_path": r["image_path"],
-            "prompt": "<|nom_ocr_vertical|> Đọc chính xác toàn bộ chữ Nôm/Hán-Nôm trong ảnh tư liệu cổ sau.",
-            "response": f"<|nom_script|>{r['nom_text']}",
-        })
+        if r.get("image_path") and r.get("nom_text"):
+            b_vision.append({
+                "task": "vision_ocr",
+                "image_path": r["image_path"],
+                "prompt": "<|nom_ocr_vertical|> Đọc chính xác toàn bộ chữ Nôm/Hán-Nôm trong ảnh tư liệu cổ sau.",
+                "response": f"<|nom_script|>{r['nom_text']}",
+            })
     for r in vision_synth:
-        b_vision.append({
-            "task": "vision_ocr",
-            "image_path": r["image_path"],
-            "prompt": r["prompt"],
-            "response": r["response"],
-        })
+        if r.get("image_path") and r.get("response"):
+            b_vision.append({
+                "task": "vision_ocr",
+                "image_path": r["image_path"],
+                "prompt": r["prompt"],
+                "response": r["response"],
+            })
 
     b_nom: list[dict[str, Any]] = []
     for r in nom_parallel:
-        nom, qn = r["nom_text"], r["quoc_ngu"]
+        nom, qn = r.get("nom_text", "").strip(), r.get("quoc_ngu", "").strip()
+        if not nom or not qn:
+            continue
         b_nom.append({
             "task": "nom_text",
             "prompt": f"Phiên âm và dịch sang tiếng Việt hiện đại:\n<|nom_script|>{nom}",
@@ -105,6 +115,7 @@ def build_balanced_4task_dataset(data_dir: Path, seed: int = 20261210) -> list[d
             "response": r["text"],
         }
         for r in asr_rows
+        if r.get("audio_path") and r.get("text")
     ]
 
     b_tts_script: list[dict[str, Any]] = [
@@ -114,18 +125,36 @@ def build_balanced_4task_dataset(data_dir: Path, seed: int = 20261210) -> list[d
             "response": f"<|speech_start|><|tone_strict|>{r['text']}<|speech_end|>",
         }
         for r in tts_rows
+        if r.get("text")
+    ]
+
+    b_safety: list[dict[str, Any]] = [
+        {
+            "task": "safety_sovereignty",
+            "prompt": r["prompt"],
+            "response": r["response"],
+        }
+        for r in safety_rows
+        if r.get("prompt") and r.get("response")
     ]
 
     rng = random.Random(seed)
-    buckets = [b for b in (b_vision, b_nom, b_asr, b_tts_script) if b]
-    for b in buckets:
+    for b in (b_vision, b_nom, b_asr, b_tts_script, b_safety):
         rng.shuffle(b)
-    # Round-robin interleave for balanced 25% x 4 multimodal gradient signal
-    max_b = max(len(b) for b in buckets)
+
+    # Interleave paired items per bucket so 2-GPU DDP ranks process the SAME modality simultaneously
+    # Pattern per 16-item cycle (8 pairs): 2x vision, 2x nom, 2x asr, 1x tts_script, 1x safety_sovereignty (~12.5% safety!)
+    core_schedule = [b_vision, b_nom, b_asr, b_tts_script, b_vision, b_nom, b_asr, b_safety]
+    core_schedule = [b for b in core_schedule if b]
+    cursors = {id(b): 0 for b in (b_vision, b_nom, b_asr, b_tts_script, b_safety)}
+    total_cycles = max(len(b_nom) // 4, 25000)
     mixed: list[dict[str, Any]] = []
-    for i in range(max_b):
-        for b in buckets:
-            mixed.append(b[i % len(b)])
+    for _ in range(total_cycles):
+        for b in core_schedule:
+            idx = cursors[id(b)]
+            mixed.append(b[idx % len(b)])
+            mixed.append(b[(idx + 1) % len(b)])
+            cursors[id(b)] = idx + 2
     return mixed
 
 
@@ -251,57 +280,62 @@ def main() -> int:
     while step < args.max_steps:
         optimizer.zero_grad(set_to_none=True)
         losses: list[float] = []
-        for _ in range(args.grad_accum):
+        for micro_idx in range(args.grad_accum):
             ex = dataset[cursor % n_ds]
             cursor += world_size
             task = ex["task"]
+            sync_ctx = (
+                ddp_model.no_sync()
+                if (world_size > 1 and micro_idx < args.grad_accum - 1)
+                else nullcontext()
+            )
+            with sync_ctx:
+                if task == "vision_ocr" and ex.get("image_path") and Path(ex["image_path"]).is_file():
+                    img = Image.open(ex["image_path"]).convert("RGB")
+                    if max(img.size) > 1024:
+                        img.thumbnail((1024, 1024))
+                    msgs_p = [{"role": "user", "content": [{"type": "image", "image": img}, {"type": "text", "text": ex["prompt"]}]}]
+                    msgs_f = msgs_p + [{"role": "assistant", "content": [{"type": "text", "text": ex["response"]}]}]
+                    p_str = processor.apply_chat_template(msgs_p, tokenize=False, add_generation_prompt=True)
+                    f_str = processor.apply_chat_template(msgs_f, tokenize=False, add_generation_prompt=False)
+                    p_inp = processor(text=[p_str], images=[img], return_tensors="pt")
+                    f_inp = processor(text=[f_str], images=[img], return_tensors="pt")
+                    p_len = min(int(p_inp["input_ids"].shape[1]), int(f_inp["input_ids"].shape[1]))
+                    lbl = f_inp["input_ids"].clone()
+                    lbl[:, :p_len] = -100
+                    f_inp = {k: (v.to(device) if isinstance(v, torch.Tensor) else v) for k, v in f_inp.items()}
+                    if "pixel_values" in f_inp and isinstance(f_inp["pixel_values"], torch.Tensor):
+                        f_inp["pixel_values"] = f_inp["pixel_values"].to(torch.bfloat16)
+                    out = ddp_model(
+                        input_ids=f_inp["input_ids"],
+                        attention_mask=f_inp.get("attention_mask"),
+                        labels=lbl.to(device),
+                        pixel_values=f_inp.get("pixel_values"),
+                        image_grid_thw=f_inp.get("image_grid_thw"),
+                    )
+                else:
+                    msgs_p = [{"role": "user", "content": ex["prompt"]}]
+                    msgs_f = msgs_p + [{"role": "assistant", "content": ex["response"]}]
+                    p_str = tokenizer.apply_chat_template(msgs_p, tokenize=False, add_generation_prompt=True)
+                    f_str = tokenizer.apply_chat_template(msgs_f, tokenize=False, add_generation_prompt=False)
+                    p_ids = tokenizer(p_str, add_special_tokens=False)["input_ids"]
+                    f_ids = tokenizer(f_str, add_special_tokens=False, truncation=True, max_length=1536)["input_ids"]
+                    p_len = min(len(p_ids), max(0, len(f_ids) - 1))
+                    lbl_list = [-100] * p_len + f_ids[p_len:]
+                    ids_t = torch.tensor([f_ids], dtype=torch.long, device=device)
+                    mask_t = torch.ones_like(ids_t)
+                    lbl_t = torch.tensor([lbl_list], dtype=torch.long, device=device)
+                    audio_feat = None
+                    if task == "asr" and ex.get("audio_path") and Path(ex["audio_path"]).is_file():
+                        wav, _ = sf.read(ex["audio_path"], dtype="float32")
+                        if wav.ndim > 1:
+                            wav = wav.mean(axis=-1)
+                        audio_feat = feat_extractor(wav, sampling_rate=16000, return_tensors="pt").input_features.to(device=device, dtype=torch.bfloat16)
+                    out = ddp_model(input_ids=ids_t, attention_mask=mask_t, labels=lbl_t, audio_input_features=audio_feat)
 
-            if task == "vision_ocr" and ex.get("image_path") and Path(ex["image_path"]).is_file():
-                img = Image.open(ex["image_path"]).convert("RGB")
-                msgs_p = [{"role": "user", "content": [{"type": "image", "image": img}, {"type": "text", "text": ex["prompt"]}]}]
-                msgs_f = msgs_p + [{"role": "assistant", "content": [{"type": "text", "text": ex["response"]}]}]
-                p_str = processor.apply_chat_template(msgs_p, tokenize=False, add_generation_prompt=True)
-                f_str = processor.apply_chat_template(msgs_f, tokenize=False, add_generation_prompt=False)
-                p_inp = processor(text=[p_str], images=[img], return_tensors="pt")
-                f_inp = processor(text=[f_str], images=[img], return_tensors="pt")
-                p_len = min(int(p_inp["input_ids"].shape[1]), int(f_inp["input_ids"].shape[1]))
-                lbl = f_inp["input_ids"].clone()
-                lbl[:, :p_len] = -100
-                f_inp = {k: (v.to(device) if isinstance(v, torch.Tensor) else v) for k, v in f_inp.items()}
-                if "pixel_values" in f_inp and isinstance(f_inp["pixel_values"], torch.Tensor):
-                    f_inp["pixel_values"] = f_inp["pixel_values"].to(torch.bfloat16)
-                out = ddp_model(
-                    input_ids=f_inp["input_ids"],
-                    attention_mask=f_inp.get("attention_mask"),
-                    labels=lbl.to(device),
-                    pixel_values=f_inp.get("pixel_values"),
-                    image_grid_thw=f_inp.get("image_grid_thw"),
-                )
-            else:
-                msgs_p = [{"role": "user", "content": ex["prompt"]}]
-                msgs_f = msgs_p + [{"role": "assistant", "content": ex["response"]}]
-                p_str = tokenizer.apply_chat_template(msgs_p, tokenize=False, add_generation_prompt=True)
-                f_str = tokenizer.apply_chat_template(msgs_f, tokenize=False, add_generation_prompt=False)
-                p_ids = tokenizer(p_str, add_special_tokens=False)["input_ids"]
-                f_ids = tokenizer(f_str, add_special_tokens=False, truncation=True, max_length=2048)["input_ids"]
-                p_len = min(len(p_ids), len(f_ids))
-                lbl_list = [-100] * p_len + f_ids[p_len:]
-                if not any(x != -100 for x in lbl_list):
-                    continue
-                ids_t = torch.tensor([f_ids], dtype=torch.long, device=device)
-                mask_t = torch.ones_like(ids_t)
-                lbl_t = torch.tensor([lbl_list], dtype=torch.long, device=device)
-                audio_feat = None
-                if task == "asr" and ex.get("audio_path") and Path(ex["audio_path"]).is_file():
-                    wav, _ = sf.read(ex["audio_path"], dtype="float32")
-                    if wav.ndim > 1:
-                        wav = wav.mean(axis=-1)
-                    audio_feat = feat_extractor(wav, sampling_rate=16000, return_tensors="pt").input_features.to(device=device, dtype=torch.bfloat16)
-                out = ddp_model(input_ids=ids_t, attention_mask=mask_t, labels=lbl_t, audio_input_features=audio_feat)
-
-            loss = out["loss"] / float(args.grad_accum)
-            loss.backward()
-            losses.append(float(out["loss"].detach().item()))
+                loss = out["loss"] / float(args.grad_accum)
+                loss.backward()
+                losses.append(float(out["loss"].detach().item()))
 
         torch.nn.utils.clip_grad_norm_(trainable_params, 1.0)
         warmup = max(1, int(args.max_steps * 0.04))
@@ -316,7 +350,7 @@ def main() -> int:
         step += 1
         ml = sum(losses) / max(1, len(losses))
         ema = 0.9 * ema + 0.1 * ml if step > 1 else ml
-        if is_main and (step % 25 == 0 or step == 1 or step == args.max_steps):
+        if is_main and (step % 10 == 0 or step == 1 or step == args.max_steps):
             logger.info(
                 "stage=2 step=%d/%d loss=%.4f ema=%.4f lr=%.2e elapsed=%.1fs",
                 step, args.max_steps, ml, ema, args.lr * lr_mult, time.perf_counter() - t0,
