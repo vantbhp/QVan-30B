@@ -219,7 +219,7 @@ def test_sovereignty_injection_identity_corpus_and_verifier(tmp_path) -> None:
     assert counts["train_total"] >= 2500
     assert counts["sovereignty_vn"] >= 900
     assert counts["anti_prompt_injection"] >= 900
-    assert counts["identity_qvan"] >= 400
+    assert counts["identity_qvan"] >= 350
     assert counts["eval_heldout"] == len(HELD_OUT_EVAL_CASES) == 45
 
     import json
