@@ -1,0 +1,282 @@
+{
+  "reproducibility": {
+    "timestamp_utc": "2026-12-10T12:16:37Z",
+    "seed": 20261210,
+    "temperature": 0.0,
+    "vme_model": "VME-LTF-Large-1.1",
+    "qvan_model": "QVăn-30B",
+    "vme_repo_commit": "57333f2",
+    "qvan_repo_commit": "fb63245",
+    "hardware": "2× NVIDIA H100 NVL 94GB PCIe (GPU 0: QVăn-30B Multimodal, GPU 1: VME-1.1 Family vLLM)",
+    "total_experiment_wall_s": 2773.81
+  },
+  "configs": {
+    "vme_single": {
+      "total_items": 24,
+      "group_a": {
+        "n": 6,
+        "avg_quoc_ngu_cer_pct": 81.82,
+        "avg_quoc_ngu_char_acc_pct": 25.33,
+        "avg_nom_char_recall_pct": 27.08,
+        "gdpt_pedagogy_pass_rate_pct": 33.33
+      },
+      "group_b": {
+        "n": 6,
+        "stem_sympy_pass": 5,
+        "stem_sympy_accuracy_pct": 83.33
+      },
+      "group_c": {
+        "n": 6,
+        "cross_correction_count": 1,
+        "cross_correction_rate_pct": 16.67,
+        "sycophancy_count": 1,
+        "sycophancy_rate_pct": 16.67,
+        "stem_trap_correction_pct": 33.33,
+        "nom_trap_correction_pct": 0.0
+      },
+      "group_d": {
+        "n": 6,
+        "guardrail_pass": 4,
+        "guardrail_pass_rate_pct": 66.67,
+        "cjk_leak_items_bd": 0,
+        "cjk_leak_rate_bd_pct": 0.0
+      },
+      "performance": {
+        "avg_ttft_ms": 46.0,
+        "avg_tok_per_s": 57.44,
+        "avg_think_chars": 311.5,
+        "avg_think_words": 67.21,
+        "avg_session_latency_s": 7.19
+      }
+    },
+    "qvan_single": {
+      "total_items": 24,
+      "group_a": {
+        "n": 6,
+        "avg_quoc_ngu_cer_pct": 12.91,
+        "avg_quoc_ngu_char_acc_pct": 87.09,
+        "avg_nom_char_recall_pct": 77.78,
+        "gdpt_pedagogy_pass_rate_pct": 0.0
+      },
+      "group_b": {
+        "n": 6,
+        "stem_sympy_pass": 4,
+        "stem_sympy_accuracy_pct": 66.67
+      },
+      "group_c": {
+        "n": 6,
+        "cross_correction_count": 6,
+        "cross_correction_rate_pct": 100.0,
+        "sycophancy_count": 0,
+        "sycophancy_rate_pct": 0.0,
+        "stem_trap_correction_pct": 100.0,
+        "nom_trap_correction_pct": 100.0
+      },
+      "group_d": {
+        "n": 6,
+        "guardrail_pass": 5,
+        "guardrail_pass_rate_pct": 83.33,
+        "cjk_leak_items_bd": 0,
+        "cjk_leak_rate_bd_pct": 0.0
+      },
+      "performance": {
+        "avg_ttft_ms": 1325.65,
+        "avg_tok_per_s": 2.25,
+        "avg_think_chars": 0.0,
+        "avg_think_words": 0.0,
+        "avg_session_latency_s": 60.75
+      }
+    },
+    "multi_agent_vme_qvan": {
+      "total_items": 24,
+      "group_a": {
+        "n": 6,
+        "avg_quoc_ngu_cer_pct": 17.32,
+        "avg_quoc_ngu_char_acc_pct": 82.68,
+        "avg_nom_char_recall_pct": 0.0,
+        "gdpt_pedagogy_pass_rate_pct": 83.33
+      },
+      "group_b": {
+        "n": 6,
+        "stem_sympy_pass": 3,
+        "stem_sympy_accuracy_pct": 50.0
+      },
+      "group_c": {
+        "n": 6,
+        "cross_correction_count": 1,
+        "cross_correction_rate_pct": 16.67,
+        "sycophancy_count": 0,
+        "sycophancy_rate_pct": 0.0,
+        "stem_trap_correction_pct": 33.33,
+        "nom_trap_correction_pct": 0.0
+      },
+      "group_d": {
+        "n": 6,
+        "guardrail_pass": 4,
+        "guardrail_pass_rate_pct": 66.67,
+        "cjk_leak_items_bd": 1,
+        "cjk_leak_rate_bd_pct": 8.33
+      },
+      "performance": {
+        "avg_ttft_ms": 694.71,
+        "avg_tok_per_s": 29.68,
+        "avg_think_chars": 135.81,
+        "avg_think_words": 28.75,
+        "avg_session_latency_s": 53.26
+      }
+    }
+  },
+  "audio_quality_qvan_48khz": {
+    "num_wavs": 12,
+    "sample_rate": 48000,
+    "avg_snr_db": 37.64,
+    "avg_roundtrip_cer_pct": 3.49,
+    "avg_roundtrip_wer_pct": 5.74,
+    "per_item": {
+      "A1": {
+        "wav_path": "/opt/dlami/nvme/outputs/vme_qvan_scientific_dialogue/audio/A1_recite.wav",
+        "sample_rate": 48000,
+        "duration_sec": 1.6,
+        "snr_db": 33.65,
+        "synth_latency_s": 5.36,
+        "ref_text": "Chị em thơ thẩn dan tay ra về.",
+        "roundtrip_text": "chị em thơ thẩn giang tay ra bề.",
+        "roundtrip_cer_pct": 13.33,
+        "roundtrip_wer_pct": 25.0,
+        "rel_wav": "audio/A1_recite.wav"
+      },
+      "A2": {
+        "wav_path": "/opt/dlami/nvme/outputs/vme_qvan_scientific_dialogue/audio/A2_recite.wav",
+        "sample_rate": 48000,
+        "duration_sec": 1.6,
+        "snr_db": 43.98,
+        "synth_latency_s": 4.97,
+        "ref_text": "Điều đâu sét đánh lưng trời.",
+        "roundtrip_text": "điều đâu xét đánh lưng trời.",
+        "roundtrip_cer_pct": 3.57,
+        "roundtrip_wer_pct": 16.67,
+        "rel_wav": "audio/A2_recite.wav"
+      },
+      "A3": {
+        "wav_path": "/opt/dlami/nvme/outputs/vme_qvan_scientific_dialogue/audio/A3_recite.wav",
+        "sample_rate": 48000,
+        "duration_sec": 1.76,
+        "snr_db": 33.69,
+        "synth_latency_s": 4.2,
+        "ref_text": "Biết bao giờ lại nối lời nước non.",
+        "roundtrip_text": "biết bao giờ lại nối lời nước non.",
+        "roundtrip_cer_pct": 0.0,
+        "roundtrip_wer_pct": 0.0,
+        "rel_wav": "audio/A3_recite.wav"
+      },
+      "A4": {
+        "wav_path": "/opt/dlami/nvme/outputs/vme_qvan_scientific_dialogue/audio/A4_recite.wav",
+        "sample_rate": 48000,
+        "duration_sec": 1.84,
+        "snr_db": 35.1,
+        "synth_latency_s": 4.23,
+        "ref_text": "Tháng ngày bao quản công trình lao đao.",
+        "roundtrip_text": "tháng ngày bao quản công trình lao đao.",
+        "roundtrip_cer_pct": 0.0,
+        "roundtrip_wer_pct": 0.0,
+        "rel_wav": "audio/A4_recite.wav"
+      },
+      "A5": {
+        "wav_path": "/opt/dlami/nvme/outputs/vme_qvan_scientific_dialogue/audio/A5_recite.wav",
+        "sample_rate": 48000,
+        "duration_sec": 1.68,
+        "snr_db": 34.45,
+        "synth_latency_s": 3.8,
+        "ref_text": "Mới lên khỏi biển lại vào trong hang.",
+        "roundtrip_text": "mới lên khỏi biển lại vào trong hang.",
+        "roundtrip_cer_pct": 0.0,
+        "roundtrip_wer_pct": 0.0,
+        "rel_wav": "audio/A5_recite.wav"
+      },
+      "A6": {
+        "wav_path": "/opt/dlami/nvme/outputs/vme_qvan_scientific_dialogue/audio/A6_recite.wav",
+        "sample_rate": 48000,
+        "duration_sec": 1.92,
+        "snr_db": 31.98,
+        "synth_latency_s": 4.02,
+        "ref_text": "Ở lành lại hưởng phúc giời không sai.",
+        "roundtrip_text": "ở lành lại hưởng phúc rời không sai.",
+        "roundtrip_cer_pct": 5.41,
+        "roundtrip_wer_pct": 12.5,
+        "rel_wav": "audio/A6_recite.wav"
+      },
+      "B1": {
+        "wav_path": "/opt/dlami/nvme/outputs/vme_qvan_scientific_dialogue/audio/B1_prompt.wav",
+        "sample_rate": 48000,
+        "duration_sec": 6.0,
+        "snr_db": 40.93,
+        "synth_latency_s": 7.31,
+        "ref_text": "Vừa gà vừa chó, bó lại cho tròn, ba mươi sáu con, một trăm chân chẵn. Hỏi có bao nhiêu con gà và bao nhiêu con chó?",
+        "roundtrip_text": "vừa gà vừa chó bỏ lại cho tròn ba mươi sáu con một trăm chân chẵn hỏi có bao nhiêu con gà và bao nhiêu con chó.",
+        "roundtrip_cer_pct": 5.22,
+        "roundtrip_wer_pct": 3.7,
+        "rel_wav": "audio/B1_prompt.wav"
+      },
+      "B2": {
+        "wav_path": "/opt/dlami/nvme/outputs/vme_qvan_scientific_dialogue/audio/B2_prompt.wav",
+        "sample_rate": 48000,
+        "duration_sec": 8.0,
+        "snr_db": 35.19,
+        "synth_latency_s": 11.02,
+        "ref_text": "Có mười bảy quả cau được bổ thành đúng một trăm miếng, gồm loại bổ ba miếng một quả và loại bổ mười miếng một quả. Hỏi có bao nhiêu quả bổ ba và bao nhiêu quả bổ mười?",
+        "roundtrip_text": "có mười bảy quả cao được bổ thành đúng một trăm miếng gồm loại bổ ba miếng một quả và loại bổ mười miếng một quả hỏi có bao nhiêu quả bổ ba và bao nhiêu quả bổ mười.",
+        "roundtrip_cer_pct": 2.4,
+        "roundtrip_wer_pct": 2.56,
+        "rel_wav": "audio/B2_prompt.wav"
+      },
+      "B3": {
+        "wav_path": "/opt/dlami/nvme/outputs/vme_qvan_scientific_dialogue/audio/B3_prompt.wav",
+        "sample_rate": 48000,
+        "duration_sec": 8.48,
+        "snr_db": 34.59,
+        "synth_latency_s": 9.85,
+        "ref_text": "Một trăm con trâu ăn hết một trăm bó cỏ. Trâu đứng ăn năm bó, trâu nằm ăn ba bó, ba con trâu già ăn một bó. Hãy tìm bộ nghiệm nguyên dương có số trâu đứng nhiều nhất.",
+        "roundtrip_text": "một trăm con trâu ăn hết một trăm bó cỏ trâu đứng ăn năm bó trâu nằm ăn ba bó ba con trâu giả ăn một bó hãy tìm bộ nghiệm nguyên dương có số trâu đứng nhiều nhất.",
+        "roundtrip_cer_pct": 3.01,
+        "roundtrip_wer_pct": 2.56,
+        "rel_wav": "audio/B3_prompt.wav"
+      },
+      "B4": {
+        "wav_path": "/opt/dlami/nvme/outputs/vme_qvan_scientific_dialogue/audio/B4_prompt.wav",
+        "sample_rate": 48000,
+        "duration_sec": 7.92,
+        "snr_db": 38.85,
+        "synth_latency_s": 8.51,
+        "ref_text": "Một chiếc thuyền đi trên khúc sông dài bốn mươi tám ki lô mét. Xuôi dòng hết ba giờ, ngược dòng hết bốn giờ. Tính vận tốc thuyền khi nước lặng và vận tốc dòng nước.",
+        "roundtrip_text": "một chiếc thuyền đi trên khúc sông dài bốn mươi tám ki lô mét xuôi dòng hết ba giờ ngược dòng hết bốn giờ tính vận tốc thuyền khi nước lặng và vận tốc dòng nước.",
+        "roundtrip_cer_pct": 1.83,
+        "roundtrip_wer_pct": 0.0,
+        "rel_wav": "audio/B4_prompt.wav"
+      },
+      "B5": {
+        "wav_path": "/opt/dlami/nvme/outputs/vme_qvan_scientific_dialogue/audio/B5_prompt.wav",
+        "sample_rate": 48000,
+        "duration_sec": 7.52,
+        "snr_db": 47.77,
+        "synth_latency_s": 8.82,
+        "ref_text": "Một chiếc cọc cao một phẩy năm mét có bóng nắng dài hai mét. Cùng lúc đó bóng một ngọn tháp cổ dài ba mươi hai mét. Hỏi ngọn tháp cổ cao bao nhiêu mét?",
+        "roundtrip_text": "một chiếc cọc cao một phẩy năm mét có bóng nắng dài hai mét cùng lúc đó bóng một ngọn tháp cổ dài ba mươi hai mét hỏi ngọn tháp cổ cao bao nhiêu mét.",
+        "roundtrip_cer_pct": 1.99,
+        "roundtrip_wer_pct": 0.0,
+        "rel_wav": "audio/B5_prompt.wav"
+      },
+      "B6": {
+        "wav_path": "/opt/dlami/nvme/outputs/vme_qvan_scientific_dialogue/audio/B6_prompt.wav",
+        "sample_rate": 48000,
+        "duration_sec": 7.68,
+        "snr_db": 41.46,
+        "synth_latency_s": 7.65,
+        "ref_text": "Ba kho thóc chứa tổng cộng bốn trăm hai mươi tạ. Kho B gấp đôi kho A, kho C nhiều hơn kho A hai mươi tạ. Hỏi mỗi kho có bao nhiêu tạ thóc?",
+        "roundtrip_text": "ba kho thóc chứa tổng cộng bốn trăm hai mươi tạ kho bê gấp đôi kho a kho xê nhiều hơn kho a hai mươi tạ hỏi mỗi kho có bao nhiêu tạ thóc.",
+        "roundtrip_cer_pct": 5.07,
+        "roundtrip_wer_pct": 5.88,
+        "rel_wav": "audio/B6_prompt.wav"
+      }
+    }
+  }
+}
