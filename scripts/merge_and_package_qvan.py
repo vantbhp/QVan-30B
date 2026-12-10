@@ -163,7 +163,7 @@ def merge_and_package(
         repo_root = Path(__file__).resolve().parent.parent
         qvan_code_out = output_dir / "qvan"
         qvan_code_out.mkdir(parents=True, exist_ok=True)
-        for pyf in ("__init__.py", "modeling_qvan.py", "vocab_expansion.py"):
+        for pyf in ("__init__.py", "modeling_qvan.py", "vocab_expansion.py", "turboquant_triton.py", "turboquant_kv_cache.py"):
             src = repo_root / "qvan" / pyf
             if src.is_file():
                 shutil.copy2(src, qvan_code_out / pyf)

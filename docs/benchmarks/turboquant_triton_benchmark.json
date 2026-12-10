@@ -1,0 +1,342 @@
+{
+  "gpu": "NVIDIA H100 NVL",
+  "triton_available": true,
+  "kernel_geometries": [
+    {
+      "geometry": "VME-1.1 (Gemma-4 sliding, D=256)",
+      "num_kv_heads": 8,
+      "head_dim": 256,
+      "bits": 3,
+      "by_seq_len": {
+        "256": {
+          "pytorch_step_ms": 3.3724,
+          "triton_step_ms": 0.7598,
+          "speedup_x": 4.44,
+          "kv_compression_ratio": 5.172,
+          "cross_decode_k_max_abs_diff": 0.00781,
+          "cross_decode_v_max_abs_diff": 0.00781,
+          "inner_product_cosine": 0.96869
+        },
+        "1024": {
+          "pytorch_step_ms": 3.4203,
+          "triton_step_ms": 0.9017,
+          "speedup_x": 3.79,
+          "kv_compression_ratio": 5.172,
+          "cross_decode_k_max_abs_diff": 0.00781,
+          "cross_decode_v_max_abs_diff": 0.01562,
+          "inner_product_cosine": 0.96804
+        },
+        "4096": {
+          "pytorch_step_ms": 3.4827,
+          "triton_step_ms": 0.7579,
+          "speedup_x": 4.6,
+          "kv_compression_ratio": 5.172,
+          "cross_decode_k_max_abs_diff": 0.01562,
+          "cross_decode_v_max_abs_diff": 0.01562,
+          "inner_product_cosine": 0.96789
+        }
+      }
+    },
+    {
+      "geometry": "VME-1.1 (Gemma-4 global, D=512)",
+      "num_kv_heads": 8,
+      "head_dim": 512,
+      "bits": 3,
+      "by_seq_len": {
+        "256": {
+          "pytorch_step_ms": 3.5878,
+          "triton_step_ms": 0.7521,
+          "speedup_x": 4.77,
+          "kv_compression_ratio": 5.251,
+          "cross_decode_k_max_abs_diff": 0.00781,
+          "cross_decode_v_max_abs_diff": 0.00781,
+          "inner_product_cosine": 0.96815
+        },
+        "1024": {
+          "pytorch_step_ms": 3.6344,
+          "triton_step_ms": 0.7567,
+          "speedup_x": 4.8,
+          "kv_compression_ratio": 5.251,
+          "cross_decode_k_max_abs_diff": 0.01562,
+          "cross_decode_v_max_abs_diff": 0.01562,
+          "inner_product_cosine": 0.96815
+        },
+        "4096": {
+          "pytorch_step_ms": 6.3031,
+          "triton_step_ms": 0.7579,
+          "speedup_x": 8.32,
+          "kv_compression_ratio": 5.251,
+          "cross_decode_k_max_abs_diff": 0.01562,
+          "cross_decode_v_max_abs_diff": 0.01562,
+          "inner_product_cosine": 0.96781
+        }
+      }
+    },
+    {
+      "geometry": "VME-LTF-Large-1.1 (Magistral-24B, D=128)",
+      "num_kv_heads": 8,
+      "head_dim": 128,
+      "bits": 3,
+      "by_seq_len": {
+        "256": {
+          "pytorch_step_ms": 3.1376,
+          "triton_step_ms": 0.7438,
+          "speedup_x": 4.22,
+          "kv_compression_ratio": 5.02,
+          "cross_decode_k_max_abs_diff": 0.00391,
+          "cross_decode_v_max_abs_diff": 0.00098,
+          "inner_product_cosine": 0.97102
+        },
+        "1024": {
+          "pytorch_step_ms": 3.2765,
+          "triton_step_ms": 0.7682,
+          "speedup_x": 4.27,
+          "kv_compression_ratio": 5.02,
+          "cross_decode_k_max_abs_diff": 0.00781,
+          "cross_decode_v_max_abs_diff": 0.00781,
+          "inner_product_cosine": 0.96945
+        },
+        "4096": {
+          "pytorch_step_ms": 3.2547,
+          "triton_step_ms": 0.7715,
+          "speedup_x": 4.22,
+          "kv_compression_ratio": 5.02,
+          "cross_decode_k_max_abs_diff": 0.01562,
+          "cross_decode_v_max_abs_diff": 0.00781,
+          "inner_product_cosine": 0.96915
+        }
+      }
+    },
+    {
+      "geometry": "VME-A3B-Large-1.1 (Nemotron-3 Attn, D=128)",
+      "num_kv_heads": 4,
+      "head_dim": 128,
+      "bits": 3,
+      "by_seq_len": {
+        "256": {
+          "pytorch_step_ms": 3.244,
+          "triton_step_ms": 0.7638,
+          "speedup_x": 4.25,
+          "kv_compression_ratio": 5.02,
+          "cross_decode_k_max_abs_diff": 0.00391,
+          "cross_decode_v_max_abs_diff": 0.00098,
+          "inner_product_cosine": 0.97262
+        },
+        "1024": {
+          "pytorch_step_ms": 3.2842,
+          "triton_step_ms": 0.7742,
+          "speedup_x": 4.24,
+          "kv_compression_ratio": 5.02,
+          "cross_decode_k_max_abs_diff": 0.00781,
+          "cross_decode_v_max_abs_diff": 0.00391,
+          "inner_product_cosine": 0.96976
+        },
+        "4096": {
+          "pytorch_step_ms": 3.275,
+          "triton_step_ms": 0.7698,
+          "speedup_x": 4.25,
+          "kv_compression_ratio": 5.02,
+          "cross_decode_k_max_abs_diff": 0.00781,
+          "cross_decode_v_max_abs_diff": 0.01562,
+          "inner_product_cosine": 0.96913
+        }
+      }
+    },
+    {
+      "geometry": "QVăn-30B (Qwen3.8-27B 16 Full-Attn, D=256)",
+      "num_kv_heads": 4,
+      "head_dim": 256,
+      "bits": 3,
+      "by_seq_len": {
+        "256": {
+          "pytorch_step_ms": 3.4656,
+          "triton_step_ms": 0.768,
+          "speedup_x": 4.51,
+          "kv_compression_ratio": 5.172,
+          "cross_decode_k_max_abs_diff": 0.00391,
+          "cross_decode_v_max_abs_diff": 0.00781,
+          "inner_product_cosine": 0.96971
+        },
+        "1024": {
+          "pytorch_step_ms": 3.5027,
+          "triton_step_ms": 0.7723,
+          "speedup_x": 4.54,
+          "kv_compression_ratio": 5.172,
+          "cross_decode_k_max_abs_diff": 0.00781,
+          "cross_decode_v_max_abs_diff": 0.00781,
+          "inner_product_cosine": 0.96799
+        },
+        "4096": {
+          "pytorch_step_ms": 3.4744,
+          "triton_step_ms": 0.7686,
+          "speedup_x": 4.52,
+          "kv_compression_ratio": 5.172,
+          "cross_decode_k_max_abs_diff": 0.01562,
+          "cross_decode_v_max_abs_diff": 0.00781,
+          "inner_product_cosine": 0.96837
+        }
+      }
+    }
+  ],
+  "e2e_models": [
+    {
+      "model": "VME-1.1",
+      "model_id": "/mnt/ramdisk/models/VME-1.1",
+      "kind": "gemma4_loop",
+      "modes": {
+        "bf16": {
+          "gen_tokens": 128,
+          "latency_ms": 103562.2,
+          "tok_per_s": 1.24,
+          "peak_vram_gb": 22.43,
+          "cjk_leaks": 0,
+          "kv_summary": null,
+          "preview": "<think>\nTa có phương trình bậc hai dạng  \n\\(ax^{2}+bx+c=0\\) với  \n\\(a=1,\\;b=-7,\\;c=12\\).  \n\n1. Tính delta:  \n\\( \\Delta = b^{2}-4ac = (-7)^{2"
+        },
+        "turboquant_pytorch": {
+          "gen_tokens": 128,
+          "latency_ms": 27058.0,
+          "tok_per_s": 4.73,
+          "peak_vram_gb": 22.41,
+          "cjk_leaks": 0,
+          "kv_summary": {
+            "active_layers": 48,
+            "key_bits": 3,
+            "value_bits": 3,
+            "compressed_bytes": 18248760,
+            "compressed_mb": 17.403,
+            "bf16_equivalent_bytes": 94445568,
+            "bf16_equivalent_mb": 90.07,
+            "compression_ratio": 5.175
+          },
+          "preview": "<think>\nTa có phương trình bậc hai dạng  \n\\(ax^{2}+bx+c=0\\) với  \n\\(a=1,\\;b=-7,\\;c=12\\).  \n\nCông thức nghiệm:  \n\\[\nx=\\frac{-b\\pm\\sqrt{b^{2}-"
+        },
+        "turboquant_triton": {
+          "gen_tokens": 128,
+          "latency_ms": 14076.5,
+          "tok_per_s": 9.09,
+          "peak_vram_gb": 22.42,
+          "cjk_leaks": 0,
+          "kv_summary": {
+            "active_layers": 48,
+            "key_bits": 3,
+            "value_bits": 3,
+            "compressed_bytes": 18248760,
+            "compressed_mb": 17.403,
+            "bf16_equivalent_bytes": 94445568,
+            "bf16_equivalent_mb": 90.07,
+            "compression_ratio": 5.175
+          },
+          "preview": "<think>\nTa có phương trình bậc hai dạng  \n\\(ax^{2}+bx+c=0\\) với  \n\\(a=1,\\;b=-7,\\;c=12\\).  \n\n1. Tính biệt thức  \n\\(D = b^{2}-4ac = (-7)^{2}-4"
+        }
+      },
+      "e2e_triton_speedup_vs_pytorch_x": 1.92
+    },
+    {
+      "model": "VME-LTF-Large-1.1",
+      "model_id": "/mnt/ramdisk/models/VME-LTF-Large-1.1",
+      "kind": "mistral_loop",
+      "modes": {
+        "bf16": {
+          "gen_tokens": 128,
+          "latency_ms": 39840.0,
+          "tok_per_s": 3.21,
+          "peak_vram_gb": 44.8,
+          "cjk_leaks": 0,
+          "kv_summary": null,
+          "preview": "## Phân tích\n\nPhương trình có dạng $ax^2+bx+c=0$ với $a=1$, $b=-7$, $c=12$.\n\n**Bước 1: Tính biệt thức**\n\n$$\\Delta = b^2-4ac = (-7)^2-4\\cdot("
+        },
+        "turboquant_pytorch": {
+          "gen_tokens": 128,
+          "latency_ms": 23296.2,
+          "tok_per_s": 5.49,
+          "peak_vram_gb": 44.77,
+          "cjk_leaks": 0,
+          "kv_summary": {
+            "active_layers": 40,
+            "key_bits": 3,
+            "value_bits": 3,
+            "compressed_bytes": 5320320,
+            "compressed_mb": 5.074,
+            "bf16_equivalent_bytes": 26705920,
+            "bf16_equivalent_mb": 25.469,
+            "compression_ratio": 5.02
+          },
+          "preview": "## Phân tích\n\nPhương trình đã cho là phương trình bậc hai dạng quát chuẩn:\n\n$$x^2 - 7x + 12 = 0$$\n\n## Các bước giải\n\n**Bước 1: Tính biệt thứ"
+        },
+        "turboquant_triton": {
+          "gen_tokens": 128,
+          "latency_ms": 9754.1,
+          "tok_per_s": 13.12,
+          "peak_vram_gb": 44.77,
+          "cjk_leaks": 0,
+          "kv_summary": {
+            "active_layers": 40,
+            "key_bits": 3,
+            "value_bits": 3,
+            "compressed_bytes": 5320320,
+            "compressed_mb": 5.074,
+            "bf16_equivalent_bytes": 26705920,
+            "bf16_equivalent_mb": 25.469,
+            "compression_ratio": 5.02
+          },
+          "preview": "## Phân tích\n\nPhương trình đã cho là\n\n$$x^2 - 7x + 12 = 0$$\n\nvới $a = 1$, $b = -7$, $c = 12$.\n\n## Step 1: Tính biệt thức\n\n$$\\Delta = b^2 - 4"
+        }
+      },
+      "e2e_triton_speedup_vs_pytorch_x": 2.39
+    },
+    {
+      "model": "QVăn-30B",
+      "model_id": "/opt/dlami/nvme/outputs/qvan_unified_release",
+      "kind": "qwen38_hybrid",
+      "modes": {
+        "bf16": {
+          "gen_tokens": 128,
+          "latency_ms": 41942.8,
+          "tok_per_s": 3.05,
+          "peak_vram_gb": 51.38,
+          "cjk_leaks": 0,
+          "kv_summary": null,
+          "preview": "Ta cần trả lời bằng tiếng Việt. Nhiệm vụ: giải phương trình bậc hai x^2 - 7x + 12 = 0 và tính tổng bình phương hai nghiệm. Cần suy luận tron"
+        },
+        "turboquant_pytorch": {
+          "gen_tokens": 128,
+          "latency_ms": 11908.9,
+          "tok_per_s": 10.75,
+          "peak_vram_gb": 51.37,
+          "cjk_leaks": 0,
+          "kv_summary": {
+            "active_layers": 16,
+            "key_bits": 3,
+            "value_bits": 3,
+            "compressed_bytes": 2648448,
+            "compressed_mb": 2.526,
+            "bf16_equivalent_bytes": 13697024,
+            "bf16_equivalent_mb": 13.062,
+            "compression_ratio": 5.172
+          },
+          "preview": "Ta cần trả lời bằng tiếng Việt. Người dùng yêu cầu: Giải phương trình bậc hai x^2 - 7x + 12 = 0 và tính tổng bình phương hai nghiệm. Cần suy"
+        },
+        "turboquant_triton": {
+          "gen_tokens": 128,
+          "latency_ms": 7849.5,
+          "tok_per_s": 16.31,
+          "peak_vram_gb": 51.52,
+          "cjk_leaks": 0,
+          "kv_summary": {
+            "active_layers": 16,
+            "key_bits": 3,
+            "value_bits": 3,
+            "compressed_bytes": 2648448,
+            "compressed_mb": 2.526,
+            "bf16_equivalent_bytes": 13697024,
+            "bf16_equivalent_mb": 13.062,
+            "compression_ratio": 5.172
+          },
+          "preview": "Ta cần trả lời bằng tiếng Việt. Người dùng yêu cầu giải phương trình bậc hai x^2 - 7x + 12 = 0 và tính tổng bình phương hai nghiệm. Cần suy "
+        }
+      },
+      "e2e_triton_speedup_vs_pytorch_x": 1.52
+    }
+  ]
+}

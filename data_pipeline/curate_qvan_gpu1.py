@@ -298,6 +298,40 @@ def curate_nom_vision_corpora(out_dir: Path, max_han_nom: int = 40000) -> dict[s
     }
 
 
+def _decode_audio_bytes_no_torchcodec(aud_obj: dict[str, Any], target_sr: int) -> tuple[np.ndarray, int] | None:
+    """Decode HF Audio(decode=False) bytes/path using soundfile + librosa (zero torchcodec dependency)."""
+    import io
+    import librosa
+    import soundfile as sf
+
+    raw_bytes = aud_obj.get("bytes")
+    raw_path = aud_obj.get("path")
+    wav = None
+    sr = target_sr
+    try:
+        if raw_bytes:
+            wav, sr = sf.read(io.BytesIO(raw_bytes), dtype="float32")
+        elif raw_path and Path(raw_path).is_file():
+            wav, sr = sf.read(raw_path, dtype="float32")
+    except Exception:
+        try:
+            if raw_bytes:
+                wav, sr = librosa.load(io.BytesIO(raw_bytes), sr=target_sr, mono=True)
+            elif raw_path and Path(raw_path).is_file():
+                wav, sr = librosa.load(raw_path, sr=target_sr, mono=True)
+        except Exception:
+            return None
+    if wav is None or len(wav) == 0:
+        return None
+    wav = np.asarray(wav, dtype=np.float32)
+    if wav.ndim > 1:
+        wav = wav.mean(axis=-1)
+    if sr != target_sr:
+        wav = librosa.resample(wav, orig_sr=sr, target_sr=target_sr).astype(np.float32)
+        sr = target_sr
+    return wav, sr
+
+
 def curate_speech_corpora(
     out_dir: Path,
     target_asr_hours: float = 180.0,
@@ -347,7 +381,7 @@ def curate_speech_corpora(
                     break
                 try:
                     ds = load_dataset(ds_id, cfg_name, split=split, streaming=True) if cfg_name else load_dataset(ds_id, split=split, streaming=True)
-                    ds = ds.cast_column("audio", Audio(sampling_rate=target_sr))
+                    ds = ds.cast_column("audio", Audio(decode=False))
                 except Exception as exc:
                     logger.warning("Skipped speech source %s (%s)", ds_id, exc)
                     continue
@@ -357,10 +391,12 @@ def curate_speech_corpora(
                         break
                     aud = ex.get("audio")
                     txt = normalize_text(ex.get("sentence") or ex.get("transcription") or ex.get("text") or "")
-                    if not aud or not txt or len(txt) < 4:
+                    if not isinstance(aud, dict) or not txt or len(txt) < 4:
                         continue
-                    wav = np.asarray(aud["array"], dtype=np.float32)
-                    sr = int(aud["sampling_rate"])
+                    decoded = _decode_audio_bytes_no_torchcodec(aud, target_sr=target_sr)
+                    if decoded is None:
+                        continue
+                    wav, sr = decoded
                     dur = len(wav) / float(max(1, sr))
                     if dur < 1.0 or dur > 25.0:
                         continue
@@ -404,6 +440,16 @@ def main() -> int:
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    nom_text_res = (
+        {"resumed": True, "train_path": str(out_dir / "nom_parallel_train.jsonl")}
+        if (out_dir / "nom_parallel_train.jsonl").is_file() and (out_dir / "nom_parallel_train.jsonl").stat().st_size > 10000
+        else curate_nom_text_corpora(out_dir)
+    )
+    nom_vis_res = (
+        {"resumed": True, "train_path": str(out_dir / "nom_vision_train.jsonl")}
+        if (out_dir / "nom_vision_train.jsonl").is_file() and (out_dir / "nom_vision_train.jsonl").stat().st_size > 10000
+        else curate_nom_vision_corpora(out_dir, max_han_nom=args.max_han_nom)
+    )
     manifest = {
         "license": "CC-BY-NC-SA-4.0",
         "held_out_eval_guaranteed": [
@@ -412,8 +458,8 @@ def main() -> int:
             "NomOCR/NomNaOCR-TrainValTest-1115 (val & val_300)",
             "google/fleurs (vi_vn test)",
         ],
-        "nom_text": curate_nom_text_corpora(out_dir),
-        "nom_vision": curate_nom_vision_corpora(out_dir, max_han_nom=args.max_han_nom),
+        "nom_text": nom_text_res,
+        "nom_vision": nom_vis_res,
         "speech": curate_speech_corpora(out_dir, target_asr_hours=args.asr_hours, target_tts_hours=args.tts_hours),
     }
     (out_dir / "qvan_curation_manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")

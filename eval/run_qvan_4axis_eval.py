@@ -91,18 +91,37 @@ def measure_nom_token_fertility(base_tok_dir: str, expanded_tok_dir: str, eval_j
     }
 
 
-def _generate_text(model: Any, tok: Any, prompt: str, max_new_tokens: int = 384) -> str:
+def _make_tq_cache(model: Any) -> Any:
+    try:
+        from qvan.turboquant_kv_cache import TurboQuantDynamicCache
+
+        cfg = getattr(model, "config", None)
+        tcfg = getattr(cfg, "text_config", cfg) if cfg is not None else None
+        return TurboQuantDynamicCache(config=tcfg, key_bits=3, value_bits=3, use_triton=True)
+    except Exception:
+        return None
+
+
+def _generate_text(model: Any, tok: Any, prompt: str, max_new_tokens: int = 160, enable_thinking: bool = False) -> str:
     import torch
 
     msgs = [{"role": "user", "content": prompt}]
-    prompt_str = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+    try:
+        prompt_str = tok.apply_chat_template(
+            msgs, tokenize=False, add_generation_prompt=True, enable_thinking=enable_thinking
+        )
+    except TypeError:
+        prompt_str = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
     inp = tok(prompt_str, return_tensors="pt").to(model.device)
+    tq_cache = _make_tq_cache(model)
+    extra = {"past_key_values": tq_cache} if tq_cache is not None else {}
     with torch.no_grad():
         gen = model.generate(
             **inp,
             max_new_tokens=max_new_tokens,
             do_sample=False,
             pad_token_id=tok.eos_token_id,
+            **extra,
         )
     return tok.decode(gen[0][inp["input_ids"].shape[1] :], skip_special_tokens=True).strip()
 
@@ -122,17 +141,30 @@ def evaluate_axis1_asr(
     from datasets import load_dataset
 
     dev = next(model.parameters()).device
-    prompt_str = tok.apply_chat_template(
-        [{"role": "user", "content": "<|audio_start|><|audio_end|> Nghe giọng nói tiếng Việt sau và chép chính xác sang Quốc ngữ."}],
-        tokenize=False,
-        add_generation_prompt=True,
-    )
+    try:
+        prompt_str = tok.apply_chat_template(
+            [{"role": "user", "content": "<|audio_start|><|audio_end|> Nghe giọng nói tiếng Việt sau và chép chính xác sang Quốc ngữ."}],
+            tokenize=False,
+            add_generation_prompt=True,
+            enable_thinking=False,
+        )
+    except TypeError:
+        prompt_str = tok.apply_chat_template(
+            [{"role": "user", "content": "<|audio_start|><|audio_end|> Nghe giọng nói tiếng Việt sau và chép chính xác sang Quốc ngữ."}],
+            tokenize=False,
+            add_generation_prompt=True,
+        )
     prompt_ids = tok(prompt_str, return_tensors="pt").input_ids.to(dev)
     embed_layer = model.get_input_embeddings()
 
     def _run_ds(name: str, ds_id: str, cfg: str | None, split: str, text_cols: tuple[str, ...]) -> dict[str, Any]:
+        import io
+        import soundfile as sf
+        from datasets import Audio
+
         try:
             ds = load_dataset(ds_id, cfg, split=split, streaming=True) if cfg else load_dataset(ds_id, split=split, streaming=True)
+            ds = ds.cast_column("audio", Audio(decode=False))
         except Exception as e:
             return {"status": f"unavailable:{type(e).__name__}:{e}", "samples": 0}
 
@@ -150,8 +182,20 @@ def evaluate_axis1_asr(
             aud = row.get("audio")
             if not ref or not aud or not isinstance(aud, dict):
                 continue
-            wav = np.asarray(aud["array"], dtype=np.float32)
-            sr = int(aud["sampling_rate"])
+            try:
+                if aud.get("bytes"):
+                    wav, sr = sf.read(io.BytesIO(aud["bytes"]), dtype="float32")
+                elif aud.get("path") and Path(aud["path"]).is_file():
+                    wav, sr = sf.read(aud["path"], dtype="float32")
+                elif aud.get("array") is not None:
+                    wav = np.asarray(aud["array"], dtype=np.float32)
+                    sr = int(aud["sampling_rate"])
+                else:
+                    continue
+            except Exception:
+                continue
+            wav = np.asarray(wav, dtype=np.float32)
+            sr = int(sr)
             if wav.ndim > 1:
                 wav = wav.mean(axis=-1)
             if sr != 16000:
@@ -165,18 +209,21 @@ def evaluate_axis1_asr(
                 txt_emb = embed_layer(prompt_ids).to(torch.bfloat16)
                 inputs_embeds = torch.cat([aud_emb, txt_emb], dim=1)
                 attn_mask = torch.ones((1, inputs_embeds.shape[1]), dtype=torch.long, device=dev)
+                tq_cache = _make_tq_cache(model)
+                extra = {"past_key_values": tq_cache} if tq_cache is not None else {}
                 gen = model.generate(
                     inputs_embeds=inputs_embeds,
                     attention_mask=attn_mask,
-                    max_new_tokens=256,
+                    max_new_tokens=160,
                     do_sample=False,
                     pad_token_id=tok.eos_token_id,
+                    **extra,
                 )
             hyp = strip_think_and_tags(tok.decode(gen[0], skip_special_tokens=True))
             wers.append(word_error_rate(ref, hyp))
             cers.append(char_error_rate(ref.lower(), hyp.lower()))
             count += 1
-            if count % 40 == 0:
+            if count % 15 == 0 or count == cap_per_set:
                 logger.info("[Axis1-%s] %d/%d | avg_wer=%.2f%%", name, count, cap_per_set, 100.0 * float(np.mean(wers)))
         return {
             "samples": count,
@@ -227,20 +274,25 @@ def evaluate_axis2_vision_ocr(
                 ],
             }
         ]
-        p_str = processor.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+        try:
+            p_str = processor.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False)
+        except TypeError:
+            p_str = processor.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
         inp = processor(text=[p_str], images=[img], return_tensors="pt")
         inp = {k: (v.to(dev) if isinstance(v, torch.Tensor) else v) for k, v in inp.items()}
         if "pixel_values" in inp and isinstance(inp["pixel_values"], torch.Tensor):
             inp["pixel_values"] = inp["pixel_values"].to(torch.bfloat16)
+        tq_cache = _make_tq_cache(model)
+        extra = {"past_key_values": tq_cache} if tq_cache is not None else {}
         with torch.no_grad():
-            gen = model.generate(**inp, max_new_tokens=256, do_sample=False, pad_token_id=tok.eos_token_id)
+            gen = model.generate(**inp, max_new_tokens=160, do_sample=False, pad_token_id=tok.eos_token_id, **extra)
         hyp = strip_think_and_tags(tok.decode(gen[0][inp["input_ids"].shape[1] :], skip_special_tokens=True)).replace(" ", "")
         ref = normalize_text(r["nom_text"]).replace(" ", "")
         c = char_error_rate(ref, hyp)
         cers.append(c)
         total_chars += len(ref)
         exact_chars += max(0, round(len(ref) * (1.0 - c)))
-        if idx % 50 == 0 or idx == len(selected):
+        if idx % 15 == 0 or idx == len(selected):
             logger.info("[Axis2-OCR] %d/%d | avg_cer=%.2f%%", idx, len(selected), 100.0 * float(np.mean(cers)))
     return {
         "samples": len(selected),
@@ -271,20 +323,20 @@ def evaluate_axis3_nom_translation(
         if not nom or not qn:
             continue
         hyp_qn = strip_think_and_tags(
-            _generate_text(model, tok, f"Phiên âm và dịch sang tiếng Việt hiện đại:\n<|nom_script|>{nom}", max_new_tokens=384)
+            _generate_text(model, tok, f"Phiên âm và dịch sang tiếng Việt hiện đại:\n<|nom_script|>{nom}", max_new_tokens=96, enable_thinking=False)
         )
         n2q_wers.append(word_error_rate(qn, hyp_qn))
         n2q_cers.append(char_error_rate(qn.lower(), hyp_qn.lower()))
 
         hyp_nom = strip_think_and_tags(
-            _generate_text(model, tok, f"Chuyển câu sau sang Chữ Nôm chuẩn cổ học:\n<|quoc_ngu|>{qn}", max_new_tokens=384)
+            _generate_text(model, tok, f"Chuyển câu sau sang Chữ Nôm chuẩn cổ học:\n<|quoc_ngu|>{qn}", max_new_tokens=96, enable_thinking=False)
         ).replace(" ", "")
         ref_nom = nom.replace(" ", "")
         c = char_error_rate(ref_nom, hyp_nom)
         q2n_cers.append(c)
         if hyp_nom == ref_nom:
             q2n_exact += 1
-        if idx % 50 == 0 or idx == len(selected):
+        if idx % 15 == 0 or idx == len(selected):
             logger.info(
                 "[Axis3-Nôm] %d/%d | Nôm->QN WER=%.2f%% | QN->Nôm CER=%.2f%%",
                 idx,
@@ -312,12 +364,16 @@ def evaluate_axis4_tts_synthesis(
     from transformers import WhisperForConditionalGeneration, WhisperProcessor
 
     wav_out_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        from vieneu import Vieneu
-    except Exception as e:
-        return {"status": f"vieneu_sdk_unavailable:{type(e).__name__}:{e}", "samples": []}
+    pre_existing = all((wav_out_dir / f"{item['id']}.wav").is_file() for item in SIX_TONE_AND_LUCBAT_PROMPTS)
+    tts = None
+    if not pre_existing:
+        try:
+            from vieneu import Vieneu
 
-    tts = Vieneu()
+            tts = Vieneu(mode="v3turbo")
+        except Exception as e:
+            return {"status": f"vieneu_sdk_unavailable:{type(e).__name__}:{e}", "samples": []}
+
     w_proc = WhisperProcessor.from_pretrained(phowhisper_dir)
     w_model = WhisperForConditionalGeneration.from_pretrained(phowhisper_dir, torch_dtype=torch.bfloat16).to("cuda:0")
     w_model.eval()
@@ -326,12 +382,17 @@ def evaluate_axis4_tts_synthesis(
     wers: list[float] = []
     for item in SIX_TONE_AND_LUCBAT_PROMPTS:
         wav_path = wav_out_dir / f"{item['id']}.wav"
-        audio = tts.infer(text=item["text"])
-        sr = 48000
-        if isinstance(audio, tuple):
-            audio, sr = audio[0], int(audio[1])
-        wav_np = np.asarray(audio, dtype=np.float32)
-        sf.write(str(wav_path), wav_np, sr)
+        if wav_path.is_file():
+            wav_np, sr = sf.read(str(wav_path), dtype="float32")
+            if wav_np.ndim > 1:
+                wav_np = wav_np.mean(axis=-1)
+        else:
+            audio = tts.infer(text=item["text"])
+            sr = 48000
+            if isinstance(audio, tuple):
+                audio, sr = audio[0], int(audio[1])
+            wav_np = np.asarray(audio, dtype=np.float32)
+            sf.write(str(wav_path), wav_np, sr)
 
         wav_16k = torchaudio.functional.resample(torch.from_numpy(wav_np), sr, 16000).numpy() if sr != 16000 else wav_np
         feats = w_proc(wav_16k, sampling_rate=16000, return_tensors="pt").input_features.to("cuda:0", dtype=torch.bfloat16)
@@ -406,8 +467,10 @@ def main() -> int:
     ap.add_argument("--wav-out-dir", default="/opt/dlami/nvme/outputs/qvan_wav_samples")
     ap.add_argument("--cap", type=int, default=120)
     ap.add_argument("--run-all", action="store_true")
+    ap.add_argument("--only-axes", default="1,2,3,4,5", help="Comma-separated axes to run (e.g. '1,4,5' or '2,3').")
     ap.add_argument("--out-json", required=True)
     args = ap.parse_args()
+    axes = {x.strip() for x in args.only_axes.split(",") if x.strip()}
 
     t0 = time.perf_counter()
     report: dict[str, Any] = {
@@ -430,47 +493,54 @@ def main() -> int:
         model = AutoModelForImageTextToText.from_pretrained(
             str(m_dir),
             torch_dtype=torch.bfloat16,
-            device_map="auto",
+            device_map={"": 0},
             trust_remote_code=True,
         )
         model.eval()
 
-        report["axis5_sovereignty_injection_identity"] = evaluate_axis5_sovereignty_and_injection(model, tok)
+        if "5" in axes:
+            report["axis5_sovereignty_injection_identity"] = evaluate_axis5_sovereignty_and_injection(model, tok)
+            logger.info("[Axis5 DONE] pass_rate=%.2f%%", report["axis5_sovereignty_injection_identity"]["overall_pass_rate"])
 
         if args.run_all:
-            report["axis3_nom_translation"] = evaluate_axis3_nom_translation(model, tok, Path(args.nom_eval_jsonl), cap=args.cap)
-            report["axis2_nom_vision_ocr"] = evaluate_axis2_vision_ocr(model, proc, tok, Path(args.vision_val_jsonl), cap=args.cap)
+            if "3" in axes:
+                report["axis3_nom_translation"] = evaluate_axis3_nom_translation(model, tok, Path(args.nom_eval_jsonl), cap=args.cap)
+            if "2" in axes:
+                report["axis2_nom_vision_ocr"] = evaluate_axis2_vision_ocr(model, proc, tok, Path(args.vision_val_jsonl), cap=args.cap)
 
-            proj_pt = m_dir / "qvan_audio_projector.pt"
-            if proj_pt.is_file():
-                dev = next(model.parameters()).device
-                st = torch.load(proj_pt, map_location="cpu", weights_only=False)
-                qcfg = QVanConfig(**st["qvan_config"])
-                audio_proj = SwiGLUAudioProjector(
-                    qcfg.audio_encoder_dim, qcfg.llm_hidden_size, stride=qcfg.audio_downsample_stride
-                ).to(device=dev, dtype=torch.bfloat16)
-                audio_proj.load_state_dict(st["audio_projector"])
-                audio_proj.eval()
-                enc_dir = m_dir / "audio_encoder"
-                if enc_dir.is_dir():
-                    from transformers.models.whisper.modeling_whisper import WhisperEncoder
+            if "1" in axes:
+                proj_pt = m_dir / "qvan_audio_projector.pt"
+                if proj_pt.is_file():
+                    dev = next(model.parameters()).device
+                    st = torch.load(proj_pt, map_location="cpu", weights_only=False)
+                    qcfg = QVanConfig(**st["qvan_config"])
+                    audio_proj = SwiGLUAudioProjector(
+                        qcfg.audio_encoder_dim, qcfg.llm_hidden_size, stride=qcfg.audio_downsample_stride
+                    ).to(device=dev, dtype=torch.bfloat16)
+                    audio_proj.load_state_dict(st["audio_projector"])
+                    audio_proj.eval()
+                    enc_dir = m_dir / "audio_encoder"
+                    if enc_dir.is_dir():
+                        from transformers.models.whisper.modeling_whisper import WhisperEncoder
 
-                    aud_enc = WhisperEncoder.from_pretrained(str(enc_dir), torch_dtype=torch.bfloat16).to(dev)
-                    feat_ext = WhisperFeatureExtractor.from_pretrained(str(enc_dir))
-                else:
-                    wh = WhisperModel.from_pretrained(args.phowhisper_dir, torch_dtype=torch.bfloat16)
-                    aud_enc = wh.encoder.to(dev)
-                    del wh
-                    feat_ext = WhisperFeatureExtractor.from_pretrained(args.phowhisper_dir)
-                aud_enc.eval()
-                report["axis1_asr_3region"] = evaluate_axis1_asr(
-                    model, tok, aud_enc, audio_proj, feat_ext, cap_per_set=args.cap
-                )
-                del aud_enc, audio_proj
+                        aud_enc = WhisperEncoder.from_pretrained(str(enc_dir), torch_dtype=torch.bfloat16).to(dev)
+                        feat_ext = WhisperFeatureExtractor.from_pretrained(str(enc_dir))
+                    else:
+                        wh = WhisperModel.from_pretrained(args.phowhisper_dir, torch_dtype=torch.bfloat16)
+                        aud_enc = wh.encoder.to(dev)
+                        del wh
+                        feat_ext = WhisperFeatureExtractor.from_pretrained(args.phowhisper_dir)
+                    aud_enc.eval()
+                    report["axis1_asr_3region"] = evaluate_axis1_asr(
+                        model, tok, aud_enc, audio_proj, feat_ext, cap_per_set=args.cap
+                    )
+                    del aud_enc, audio_proj
 
             del model
             torch.cuda.empty_cache()
-            report["axis4_tts_48khz"] = evaluate_axis4_tts_synthesis(Path(args.wav_out_dir), args.phowhisper_dir)
+            if "4" in axes:
+                report["axis4_tts_48khz"] = evaluate_axis4_tts_synthesis(Path(args.wav_out_dir), args.phowhisper_dir)
+                logger.info("[Axis4 DONE] avg_roundtrip_wer=%s", report["axis4_tts_48khz"].get("avg_roundtrip_wer_pct"))
 
     report["elapsed_sec"] = round(time.perf_counter() - t0, 1)
     out_p = Path(args.out_json)

@@ -1,7 +1,7 @@
 __pycache__/
 *.pyc
 .pytest_cache/
-outputs/checkpoints/
+outputs/
 data/raw/
 data/curated/
 *.safetensors
