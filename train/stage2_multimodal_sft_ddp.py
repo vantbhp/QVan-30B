@@ -379,12 +379,16 @@ def main() -> int:
                     f_inp = {k: (v.to(device) if isinstance(v, torch.Tensor) else v) for k, v in f_inp.items()}
                     if "pixel_values" in f_inp and isinstance(f_inp["pixel_values"], torch.Tensor):
                         f_inp["pixel_values"] = f_inp["pixel_values"].to(torch.bfloat16)
+                    vis_extra: dict[str, Any] = {}
+                    if f_inp.get("mm_token_type_ids") is not None:
+                        vis_extra["mm_token_type_ids"] = f_inp["mm_token_type_ids"]
                     out = ddp_model(
                         input_ids=f_inp["input_ids"],
                         attention_mask=f_inp.get("attention_mask"),
                         labels=lbl.to(device),
                         pixel_values=f_inp.get("pixel_values"),
                         image_grid_thw=f_inp.get("image_grid_thw"),
+                        **vis_extra,
                     )
                 else:
                     msgs_p = [{"role": "user", "content": ex["prompt"]}]
