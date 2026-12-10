@@ -30,6 +30,7 @@ pipeline_tag: image-text-to-text
 [![BF16 Weights](https://img.shields.io/badge/🤗%20Weights-BF16%20(52%20GB)-1E3A5F?style=flat-square)](https://huggingface.co/vantbhp/QVan-30B)
 [![GGUF + mmproj](https://img.shields.io/badge/🤗%20GGUF-Q4__K__M%20%7C%20IQ4__XS%20%7C%20Q8__0-9E2A2B?style=flat-square)](https://huggingface.co/vantbhp/QVan-30B-GGUF)
 [![Technical Report PDF](https://img.shields.io/badge/📄%20Report-Technical%20Report%20PDF-1F6E58?style=flat-square)](https://vantbhp.github.io/papers/QVan-30B_Technical_Report.pdf)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25051344.svg)](https://doi.org/10.5281/zenodo.25051344)
 [![Interactive Multi-Agent Audit](https://img.shields.io/badge/🎧%20Live%20Audit-VME%20⇄%20QVăn%20(48%20kHz)-9A5B13?style=flat-square)](https://vantbhp.github.io/experiments/vme-qvan-dialogue/)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-57534E?style=flat-square)](https://creativecommons.org/licenses/by-nc-sa/4.0/)
 
@@ -55,6 +56,7 @@ pipeline_tag: image-text-to-text
 | **Unified BF16 + Bridges (`52 GB`)** | [`vantbhp/QVan-30B`](https://huggingface.co/vantbhp/QVan-30B) | 12 BF16 shards, `audio_encoder/`, `qvan_audio_projector.pt` (`85 MB`), `qvan_prosody_bridge.pt` (`35 MB`), `qvan/turboquant_triton.py`, `NOTICE` |
 | **Quantized GGUF + Vision (`58 GB`)** | [`vantbhp/QVan-30B-GGUF`](https://huggingface.co/vantbhp/QVan-30B-GGUF) | `Q4_K_M` (`16 GB`), `IQ4_XS` (`15 GB`), `Q8_0` (`27 GB`), **`mmproj-QVan-30B-bf16.gguf` (`889 MB`)**, `SHA256SUMS.txt` |
 | **Codebase & Technical Report PDF** | [`github.com/vantbhp/QVan-30B`](https://github.com/vantbhp/QVan-30B) | Training/distillation pipelines, 5-Axis eval harness, [PDF Report](paper/QVan-30B_Technical_Report.pdf), raw JSONs |
+| **Zenodo Archival Record (DOI)** | [`10.5281/zenodo.25051344`](https://doi.org/10.5281/zenodo.25051344) | Official v1.0.0 PDF, LaTeX source, IMRaD audit report & 3 raw H100 JSON snapshots (Concept DOI: [`10.5281/zenodo.25051343`](https://doi.org/10.5281/zenodo.25051343)) |
 
 ---
 
@@ -156,9 +158,12 @@ llama-server -m QVan-30B-Q4_K_M.gguf --mmproj mmproj-QVan-30B-bf16.gguf -ngl 999
   author       = {Le, Van},
   title        = {{QVăn-30B}: A Unified Bidirectional Vietnamese Speech, Historical Woodblock Vision, and Chữ Nôm Cultural Heritage Model},
   year         = {2026},
-  howpublished = {Hugging Face \& GitHub},
-  url          = {https://huggingface.co/vantbhp/QVan-30B},
-  note         = {ORCID: 0009-0005-3514-106X; Technical Report: https://vantbhp.github.io/papers/QVan-30B_Technical_Report.pdf; License: CC-BY-NC-SA-4.0}
+  month        = dec,
+  publisher    = {Zenodo},
+  version      = {1.0.0},
+  doi          = {10.5281/zenodo.25051344},
+  url          = {https://doi.org/10.5281/zenodo.25051344},
+  note         = {ORCID: 0009-0005-3514-106X; Weights: https://huggingface.co/vantbhp/QVan-30B; Code: https://github.com/vantbhp/QVan-30B; License: CC-BY-NC-SA-4.0}
 }
 ```
 

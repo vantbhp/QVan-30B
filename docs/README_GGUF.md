@@ -18,6 +18,8 @@ tags:
 
 # QVăn-30B-GGUF (`vantbhp/QVan-30B-GGUF`)
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25051344.svg)](https://doi.org/10.5281/zenodo.25051344)
+
 Quantized **GGUF** weights + **`mmproj-QVan-30B-bf16.gguf`** Vision Projector for **[`vantbhp/QVan-30B`](https://huggingface.co/vantbhp/QVan-30B)** (*Unified Bidirectional Vietnamese Speech – Historical Woodblock Vision – Chữ Nôm Cultural Heritage Model*, `CC-BY-NC-SA-4.0`).
 
 - **Expanded `260,096`-token Chữ Nôm Vocabulary** (`+6,144` CJK Ext A–F ideographs, `1.177×` lower token fertility) & native `chat_template` embedded directly in every `.gguf` file.
