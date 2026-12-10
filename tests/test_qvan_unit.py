@@ -419,3 +419,14 @@ def test_qwen38_think_message_formatter() -> None:
 
     msg_direct = format_assistant_msg_for_qwen38("<|nom_script|>𡨸")
     assert msg_direct == {"role": "assistant", "content": "<|nom_script|>𡨸"}
+
+
+def test_eval_strip_think_and_unified_notice() -> None:
+    from eval.run_qvan_4axis_eval import strip_think_and_tags
+    from scripts.merge_and_package_qvan import QVAN_UNIFIED_NOTICE
+
+    assert strip_think_and_tags("<think>phân tích</think>\n<|quoc_ngu|>Trăm năm") == "Trăm năm"
+    assert strip_think_and_tags("dư thừa</think>\n<|nom_script|>𤾓𢆥") == "𤾓𢆥"
+    assert "Phạm Nguyễn Ngọc Bảo" in QVAN_UNIFIED_NOTICE
+    assert "CC-BY-NC-SA-4.0" in QVAN_UNIFIED_NOTICE
+    assert "ViMD_Dataset" in QVAN_UNIFIED_NOTICE

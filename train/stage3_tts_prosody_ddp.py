@@ -69,6 +69,7 @@ def main() -> int:
     ap.add_argument("--merged-llm", required=True, help="Stage 2 merged QVăn Qwen3.8-27B BF16 directory")
     ap.add_argument("--vieneu-dir", default="/mnt/ramdisk/models/VieNeu-TTS-v3-Turbo")
     ap.add_argument("--tts-jsonl", default="/mnt/ramdisk/qvan_data/speech_tts_train.jsonl")
+    ap.add_argument("--tts-bonus-jsonl", default="/mnt/ramdisk/qvan_data/speech_tts_bonus.jsonl")
     ap.add_argument("--output-dir", default="/opt/dlami/nvme/qvan_checkpoints/stage3_tts")
     ap.add_argument("--max-steps", type=int, default=2000)
     ap.add_argument("--lr", type=float, default=1e-4)
@@ -80,7 +81,16 @@ def main() -> int:
     device = torch.device("cuda:0")
 
     rows = [json.loads(line) for line in Path(args.tts_jsonl).read_text(encoding="utf-8").splitlines() if line.strip()]
-    logger.info("Loaded %d curated 48kHz TTS/recitation rows.", len(rows))
+    if args.tts_bonus_jsonl and Path(args.tts_bonus_jsonl).is_file():
+        rows.extend(
+            json.loads(line)
+            for line in Path(args.tts_bonus_jsonl).read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        )
+    import random as _rnd
+    _rnd.Random(20261210).shuffle(rows)
+    rows = [r for r in rows if r.get("audio_path") and Path(r["audio_path"]).is_file() and r.get("text")]
+    logger.info("Loaded %d curated 48kHz TTS/recitation rows across primary+bonus corpora.", len(rows))
 
     tokenizer = AutoTokenizer.from_pretrained(args.merged_llm, trust_remote_code=True)
     llm = AutoModelForImageTextToText.from_pretrained(
