@@ -405,3 +405,17 @@ def test_self_replay_verifier_and_stage2_balanced_loader(tmp_path) -> None:
     assert 0.15 <= replay_ratio <= 0.20, f"Expected 15-20% self_replay, got {replay_ratio:.3f}"
     assert distill_ratio >= 0.10
     assert safety_ratio >= 0.10
+
+
+def test_qwen38_think_message_formatter() -> None:
+    from train.stage2_multimodal_sft_ddp import format_assistant_msg_for_qwen38
+
+    msg_think = format_assistant_msg_for_qwen38("<think>\nChiết tự chữ 𡨸.\n</think>\n<|nom_script|>𡨸")
+    assert msg_think == {
+        "role": "assistant",
+        "reasoning_content": "Chiết tự chữ 𡨸.",
+        "content": "<|nom_script|>𡨸",
+    }
+
+    msg_direct = format_assistant_msg_for_qwen38("<|nom_script|>𡨸")
+    assert msg_direct == {"role": "assistant", "content": "<|nom_script|>𡨸"}

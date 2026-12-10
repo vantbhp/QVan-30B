@@ -20,6 +20,7 @@ import logging
 import math
 import os
 import random
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -41,7 +42,25 @@ from transformers import (
 from contextlib import nullcontext
 from data_pipeline.build_qvan_safety_identity import build_datasets as build_safety_datasets
 from qvan.modeling_qvan import QVanConfig, QVanForConditionalGeneration
-from qvan.vocab_expansion import QVAN_TARGET_VOCAB_SIZE
+from qvan.vocab_expansion import QVAN_TARGET_VOCAB_SIZE, register_frozen_vocab_grad_mask
+
+_THINK_BLOCK_RE = re.compile(r"^\s*<think>(.*?)</think>\s*(.*)$", re.DOTALL)
+
+
+def format_assistant_msg_for_qwen38(response: str) -> dict[str, str]:
+    """Map `<think>...</think>answer` to Qwen3.8 native `reasoning_content` + `content` fields.
+
+    Prevents Qwen3.8 chat_template from prepending an empty `<think>\\n\\n</think>` block
+    ahead of an inline `<think>...</think>` inside `content`.
+    """
+    m = _THINK_BLOCK_RE.match(response)
+    if m:
+        return {
+            "role": "assistant",
+            "reasoning_content": m.group(1).strip(),
+            "content": m.group(2).strip(),
+        }
+    return {"role": "assistant", "content": response}
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("qvan.stage2_ddp")
@@ -262,10 +281,13 @@ def main() -> int:
         lora_dropout=0.05,
         bias="none",
         target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj", "in_proj_qkv", "out_proj"],
-        modules_to_save=["embed_tokens", "lm_head"],
         task_type="CAUSAL_LM",
     )
     llm = get_peft_model(llm, lora_cfg)
+    # Directly unfreeze only the expanded Chữ Nôm rows in embed_tokens & lm_head (in-place grad mask).
+    # Avoids PEFT `modules_to_save` duplicating 5.32 GB of embeddings per GPU and preserves all 248K base tokens.
+    base_llm = llm.get_base_model()
+    register_frozen_vocab_grad_mask(base_llm, orig_len)
     if is_main:
         llm.print_trainable_parameters()
 
@@ -306,10 +328,16 @@ def main() -> int:
         raw = ddp_model.module if hasattr(ddp_model, "module") else ddp_model
         raw.llm.save_pretrained(save_p / "llm_lora")
         tokenizer.save_pretrained(save_p)
+        raw_base = raw.llm.get_base_model() if hasattr(raw.llm, "get_base_model") else raw.llm
+        new_in_emb = raw_base.get_input_embeddings().weight[orig_len:].detach().cpu().clone()
+        out_emb_mod = raw_base.get_output_embeddings()
+        new_out_emb = out_emb_mod.weight[orig_len:].detach().cpu().clone() if out_emb_mod is not None else None
         torch.save(
             {
                 "qvan_config": qcfg.__dict__,
                 "audio_projector": raw.audio_projector.state_dict(),
+                "new_input_embeddings": new_in_emb,
+                "new_lm_head": new_out_emb,
                 "orig_tokenizer_len": orig_len,
             },
             save_p / "qvan_stage2_audio_proj.pt",
@@ -360,7 +388,7 @@ def main() -> int:
                     )
                 else:
                     msgs_p = [{"role": "user", "content": ex["prompt"]}]
-                    msgs_f = msgs_p + [{"role": "assistant", "content": ex["response"]}]
+                    msgs_f = msgs_p + [format_assistant_msg_for_qwen38(ex["response"])]
                     p_str = tokenizer.apply_chat_template(msgs_p, tokenize=False, add_generation_prompt=True)
                     f_str = tokenizer.apply_chat_template(msgs_f, tokenize=False, add_generation_prompt=False)
                     p_ids = tokenizer(p_str, add_special_tokens=False)["input_ids"]

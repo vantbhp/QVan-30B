@@ -132,9 +132,11 @@ trap - EXIT
 
 # --- Step 2: Base Qwen3.8-27B Self-Replay (-tp 2, auto-skipped if already >= TARGET_REPLAY) ---
 EXISTING_REPLAY=0
-if [ -f "${DATA_DIR}/qvan_self_replay_train.jsonl" ]; then
-  EXISTING_REPLAY=$(wc -l < "${DATA_DIR}/qvan_self_replay_train.jsonl")
-fi
+for rf in "${DATA_DIR}/qvan_self_replay_train.jsonl" "${DATA_DIR}/qvan_self_replay_qwen4_train.jsonl"; do
+  if [ -f "$rf" ]; then
+    EXISTING_REPLAY=$((EXISTING_REPLAY + $(wc -l < "$rf")))
+  fi
+done
 if [ "$EXISTING_REPLAY" -ge "$TARGET_REPLAY" ]; then
   echo "=== [STEP 2/3] SKIP Self-Replay (already have ${EXISTING_REPLAY}/${TARGET_REPLAY} verified samples!) ==="
 else
