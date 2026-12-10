@@ -272,9 +272,6 @@ def main() -> int:
             llm.get_output_embeddings().weight[orig_len : orig_len + new_out.shape[0]].copy_(new_out.to(device=device, dtype=torch.bfloat16))
 
     llm.config.use_cache = False
-    if hasattr(llm, "gradient_checkpointing_enable"):
-        llm.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
-
     lora_cfg = LoraConfig(
         r=args.lora_r,
         lora_alpha=args.lora_r * 2,
@@ -284,6 +281,8 @@ def main() -> int:
         task_type="CAUSAL_LM",
     )
     llm = get_peft_model(llm, lora_cfg)
+    llm.enable_input_require_grads()
+    llm.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     # Keep Stage-1 aligned expanded Chữ Nôm embeddings & lm_head frozen during Stage 2 DDP:
     # Stage 1 already aligned all 6,144 new Nôm rows (1,200 steps, loss=1.3639). Keeping them frozen
     # avoids 16 GB/GPU of DDP grad/bucket/optimizer overhead on 260K×5120×2 while LoRA r=64 adapts all 64 layers.
@@ -305,6 +304,11 @@ def main() -> int:
     qvan.prosody_projector.to(device=device, dtype=torch.bfloat16)
     for p in qvan.prosody_projector.parameters():
         p.requires_grad_(False)
+    # CRITICAL: AutoModel.from_pretrained() defaults to eval() mode in transformers 5.x, which silently
+    # disables gradient checkpointing (`if self.gradient_checkpointing and self.training:`).
+    qvan.train()
+    qvan.audio_encoder.eval()
+    qvan.prosody_projector.eval()
 
     ddp_model: Any = DDP(qvan, device_ids=[local_rank], find_unused_parameters=True) if world_size > 1 else qvan
     trainable_params = [p for p in ddp_model.parameters() if p.requires_grad]
