@@ -53,7 +53,7 @@ logger = logging.getLogger("qvan.distill_think")
 STRICT_SIMPLIFIED_CN: frozenset[str] = frozenset(
     "这们为说发么过还让对时会动国学体关点电机经实头问现样应与运长专"
     "产东两严丽举义乐习书买乱争亚亲亿仅仓仪价众优伙伟传伤伦伪侨俭债倾储"
-    "儿兑党兰兴养兽写军农冲决况冻净凉减凑凤凭凯击凿划刘则刚创删剂剑"
+    "兑党兰兴养兽写军农冲决况冻净凉减凑凤凭凯击凿划刘则刚创删剂剑"
     "剥剧劝办务励劲劳势勋单卖卫压厌厕厢厦厨县参双变叙叠叹吓吗吨听启"
     "员呜咏哑唤嘱园围图圆圣场坏块坚坛坝坞坟坠垄垒垦垫垮报壮声壳备"
     "够夸夹夺奋奖奥妆妇妈娄娇婴婶孙孪宁宝宠审宪宽宾寝寻导寿将尝层届属"
@@ -730,13 +730,16 @@ def call_vllm_chat(
     api_key: str = "EMPTY",
 ) -> str:
     url = api_base.rstrip("/") + "/chat/completions"
-    payload = {
+    payload: dict[str, Any] = {
         "model": model,
         "messages": messages,
         "max_tokens": max_tokens,
         "temperature": temperature,
         "top_p": top_p,
     }
+    # Official Qwen4 vLLM recipe: keep internal meta-reasoning compact when prompt requests Vietnamese <think>
+    if "qwen4" in model.lower():
+        payload["chat_template_kwargs"] = {"reasoning_effort": "low"}
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
@@ -749,15 +752,21 @@ def call_vllm_chat(
     with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     choice = data["choices"][0]["message"]
-    content = str(choice.get("content") or "")
+    content = str(choice.get("content") or "").strip()
     reasoning = str(choice.get("reasoning_content") or choice.get("reasoning") or "").strip()
+    # If content already has a complete <think>...</think> block (e.g. Qwen4 with --reasoning-parser qwen4),
+    # prefer content directly so we never emit duplicate <think> tags.
+    if content.count("<think>") == 1 and content.count("</think>") == 1:
+        return content
     # If vLLM's reasoning parser split <think> into `reasoning_content`, reassemble canonically
     if reasoning and "<think>" not in content:
-        return f"<think>\n{reasoning}\n</think>\n{content.strip()}"
+        clean_r = reasoning.replace("<think>", "").replace("</think>", "").strip()
+        clean_c = content.replace("<think>", "").replace("</think>", "").strip()
+        return f"<think>\n{clean_r}\n</think>\n{clean_c}"
     # Qwen3.5 / Qwen3.8 / Qwen4 chat templates prefill `<think>\n` in the generation prompt,
     # so raw completion starts directly with the thought body and closes with `</think>`.
     if "</think>" in content and "<think>" not in content:
-        return f"<think>\n{content.strip()}"
+        return f"<think>\n{content}"
     return content
 
 
