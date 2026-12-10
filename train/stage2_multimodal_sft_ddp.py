@@ -284,10 +284,9 @@ def main() -> int:
         task_type="CAUSAL_LM",
     )
     llm = get_peft_model(llm, lora_cfg)
-    # Directly unfreeze only the expanded Chữ Nôm rows in embed_tokens & lm_head (in-place grad mask).
-    # Avoids PEFT `modules_to_save` duplicating 5.32 GB of embeddings per GPU and preserves all 248K base tokens.
-    base_llm = llm.get_base_model()
-    register_frozen_vocab_grad_mask(base_llm, orig_len)
+    # Keep Stage-1 aligned expanded Chữ Nôm embeddings & lm_head frozen during Stage 2 DDP:
+    # Stage 1 already aligned all 6,144 new Nôm rows (1,200 steps, loss=1.3639). Keeping them frozen
+    # avoids 16 GB/GPU of DDP grad/bucket/optimizer overhead on 260K×5120×2 while LoRA r=64 adapts all 64 layers.
     if is_main:
         llm.print_trainable_parameters()
 
@@ -413,6 +412,7 @@ def main() -> int:
                 loss = out["loss"] / float(args.grad_accum)
                 loss.backward()
                 losses.append(float(out["loss"].detach().item()))
+                del out, loss
 
         torch.nn.utils.clip_grad_norm_(trainable_params, 1.0)
         warmup = max(1, int(args.max_steps * 0.04))
