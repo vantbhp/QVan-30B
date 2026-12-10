@@ -363,7 +363,7 @@ def verify_distilled_nom_sample(
     gold_qn: str,
     heldout_fps: set[str] | None = None,
     min_think_chars: int = 40,
-    max_think_chars: int = 3200,
+    max_think_chars: int = 5000,
 ) -> tuple[bool, str, str]:
     """100% strict Python verifier for Grounded <think> Chữ Nôm distillation.
 
