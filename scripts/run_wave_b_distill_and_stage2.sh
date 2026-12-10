@@ -106,6 +106,7 @@ ensure_vllm_venv
 echo "=== [STEP 1/3] Grounded <think> Distillation (${TEACHER_MODEL}, -tp 2) ==="
 "${VLLM_VENV}/bin/vllm" serve "$TEACHER_MODEL" \
   --tensor-parallel-size 2 \
+  --disable-custom-all-reduce \
   --max-model-len 8192 \
   --max-num-seqs 128 \
   --language-model-only \
@@ -143,6 +144,7 @@ else
   echo "=== [STEP 2/3] Qwen3.8-27B Self-Replay Generation (-tp 2, existing=${EXISTING_REPLAY}) ==="
   "${VLLM_VENV}/bin/vllm" serve "$BASE_LLM" \
     --tensor-parallel-size 2 \
+    --disable-custom-all-reduce \
     --max-model-len 8192 \
     --max-num-seqs 128 \
     --language-model-only \
