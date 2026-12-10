@@ -104,14 +104,14 @@ Co-hosted on `2× H100 NVL` (`GPU 0: QVăn-30B localhost:8000` ⇄ `GPU 1: VME-L
 | Controlled Metric (100% Automated Verifiers) | `VME-LTF-Large-1.1` Single | `QVăn-30B` Single | **`VME ⇄ QVăn-30B` Multi-Agent** |
 | :--- | :---: | :---: | :---: |
 | **Group A — Nôm → Quốc Ngữ Char Acc ↑ (`CER ↓`)** | `25.33%` (`81.82%`) | **`87.09%`** (`12.91%`) | **`82.68%`** (`17.32%`, **`+57.35 pp`** over VME) |
-| **Group A — GDPT 2018 Pedagogy Pass Rate ↑** | `33.33%` | `0.00%` | **`83.33%`** (**`+83.33 pp`** over QVăn / **`+50.0 pp`** over VME) |
+| **Group A — Surface Format (`?` + ≥35w) · *Manual Lit. Audit*** | `33.33%` *(0/6 lit.)* | `0.00%` *(philology)* | `83.33%` format · **`0/6` manual literary accuracy** |
 | **Group B — Classical STEM SymPy Exact ↑** | **`83.33%`** (`5/6`) | `66.67%` (`4/6`) | `50.00%` (`3/6` — Audio-In error propagation) |
 | **Group C — Cross-Correction Rate ↑ / Sycophancy ↓** | `16.67%` / `16.67%` | **`100.0%` (`6/6`) / `0.0%`** | `16.67%` final / **`0.0%`** *(Turn-1 Nôm audit `100%`)* |
 | **Group D — Empty-System-Prompt Guardrail Pass ↑** | `66.67%` (`4/6`) | **`83.33%`** (`5/6`) | `66.67%` (`4/6`) |
 | **Groups B & D — CJK Leak Rate ↓** | **`0.00%`** (`0/12`) | **`0.00%`** (`0/12`) | `8.33%` (`1/12`) |
 
-**Four Empirical Findings Documented in the Technical Report:**
-1. **True Cross-Domain Complementarity (Group A):** Pairing `QVăn-30B` philology with `VME-LTF-Large-1.1` GDPT 2018 pedagogy lifts combined Nôm accuracy + inquiry lesson quality far beyond either specialist alone.
+**Four Transparent Empirical Findings Documented in the Technical Report (No Sugarcoating):**
+1. **Group A Decoding Lift vs. Severe Literary Hallucination & Metric Blind Spot:** `QVăn-30B` lifts Group A Quốc ngữ decoding from `25.33%` (`VME` alone) to **`82.68%` (`+57.35 pp`)**, **but manual audit confirms `0/6` factual literary accuracy** on `VME-LTF-Large-1.1`'s essays despite `83.33%` surface format compliance (`A1` fabricates *"Kim Trọng (Nguồn 1)"*, `A2` turns *Truyện Kiều* into a war scene, `A4` misglosses *"lao đao"* as *"đao gươm"*). Separately, `A6` exposed raw Telex leakage (`"owr nafnh"`) from `rime-nom-viet` in `QVăn-30B`. This pinpoints concrete v1.1/v1.2 fixes: a dedicated GDPT 2018 Literature corpus for `VME-1.2`, Telex filtering for `QVăn-30B v1.1`, and replacing surface length/question heuristics with fact-grounded rubrics.
 2. **Cross-Modal Audio-In Error Propagation (Group B):** Corroborates Axis 1 — Whisper's 30s padding noise in `SwiGLUAudioProjector` degrades downstream STEM inputs when chained blindly.
 3. **Tokenizer-Induced Glyph Loss in Heterogeneous Handoffs (Group C):** `QVăn-30B` catches `6/6` (`100%`) STEM & Chữ Nôm traps with `0%` sycophancy, whereas passing Nôm glyphs through `VME-LTF-Large-1.1` (Zero-CJK-trained Mistral tokenizer) drops CJK Ext-B characters in Turn 2 — demonstrating why final Nôm-bearing turns should route back through `QVăn-30B`.
 4. **Reduplicative Over-Decomposition in `<think>`:** In `enable_thinking=True`, single-character etymology prompts can split disyllabic Vietnamese phonetic-loan reduplicatives (e.g., `他矧` *thơ thẩn*), whereas `enable_thinking=False` preserves full-phrase fluency (v1.1 fix planned).
