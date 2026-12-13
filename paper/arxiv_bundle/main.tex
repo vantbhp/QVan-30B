@@ -1,0 +1,181 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.0cm]{geometry}
+\pdfoutput=1
+\usepackage[utf8]{inputenc}
+\usepackage[T5]{fontenc}
+\usepackage{lmodern}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{xcolor}
+\usepackage{xurl}
+\usepackage{hyperref}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\sloppy
+\setlength{\emergencystretch}{2em}
+
+\definecolor{ink}{HTML}{1C1917}
+\definecolor{seal}{HTML}{9E2A2B}
+\definecolor{indigo}{HTML}{1E3A5F}
+\definecolor{muted}{HTML}{57534E}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=indigo,
+  urlcolor=seal,
+  citecolor=indigo,
+  pdftitle={QVan-30B Technical Report: Unified Bidirectional Speech-Vision-Nom Cultural Heritage Model},
+  pdfauthor={Van Le (vantbhp)}
+}
+
+\titleformat{\section}{\large\bfseries\color{indigo}}{\thesection.}{0.6em}{}[\titlerule]
+\titleformat{\subsection}{\normalsize\bfseries\color{seal}}{\thesubsection}{0.5em}{}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\footnotesize\color{muted}QVăn-30B Technical Report (v1.0)}
+\rhead{\footnotesize\color{muted}Van Le (\texttt{vantbhp}) --- December 2026}
+\cfoot{\footnotesize\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+
+\begin{document}
+
+\begin{center}
+  {\LARGE\bfseries\color{ink} QVăn-30B: A Unified Bidirectional Vietnamese Speech,\\
+  Historical Woodblock Vision, and Chữ Nôm Cultural Heritage Model}\\[0.6em]
+  {\normalsize\bfseries Van Le (\texttt{vantbhp})}\\[0.2em]
+  {\small\color{muted} Independent AI Researcher $\cdot$ ORCID: \href{https://orcid.org/0009-0005-3514-106X}{0009-0005-3514-106X} $\cdot$ \href{https://vantbhp.github.io/}{vantbhp.github.io}}\\[0.3em]
+  {\small
+    \href{https://huggingface.co/vantbhp/QVan-30B}{HF: \texttt{vantbhp/QVan-30B}} $\;\cdot\;$
+    \href{https://huggingface.co/vantbhp/QVan-30B-GGUF}{GGUF: \texttt{vantbhp/QVan-30B-GGUF}} $\;\cdot\;$
+    \href{https://github.com/vantbhp/QVan-30B}{GitHub: \texttt{vantbhp/QVan-30B}} $\;\cdot\;$
+    \href{https://doi.org/10.5281/zenodo.25051344}{DOI: \texttt{10.5281/zenodo.25051344}} $\;\cdot\;$
+    License: \texttt{CC-BY-NC-SA-4.0}
+  }
+\end{center}
+
+\vspace{0.4em}
+\begin{abstract}
+\noindent Preserving Vietnam's millennium-old \emph{Chữ Nôm} (Hán-Nôm) documentary heritage requires simultaneous mastery of rare CJK Extension A--F ideographs, degraded vertical woodblock scans, bidirectional \emph{Chữ Nôm $\leftrightarrow$ Quốc ngữ} philology, and tonal Vietnamese speech. We introduce \textbf{QVăn-30B} (\texttt{vantbhp/QVan-30B}, $\sim$29B parameters), a single-repository multimodal open-weight model uniting a Stage-1 LoRA-merged \texttt{PhoWhisper-large} speech encoder, a \texttt{SwiGLUAudioProjector} (1280$\rightarrow$5120), an expanded 260,096-token \texttt{Qwen3.8-27B} backbone (+6,144 Chữ Nôm ideographs; 48 Linear Gated-DeltaNet + 16 Full-Attention layers), and a 6-tone F0-aligned \texttt{ProsodyHiddenProjector} paired with 48\,kHz \texttt{VieNeu-TTS-v3-Turbo}. We further contribute a \textbf{2D Kronecker Fused Triton TurboQuant} kernel (FWHT + Lloyd-Max + 1-bit QJL) compressing only attention KV tensors while preserving linear/SSM states intact, alongside a controlled A/B cross-domain multi-agent evaluation pairing \texttt{QVăn-30B} with \texttt{VME-LTF-Large-1.1} across 24 held-out tasks. On held-out NVIDIA H100 NVL benchmarks, \texttt{QVăn-30B} reduces Chữ Nôm token fertility by \textbf{1.177$\times$} (1.118$\rightarrow$0.950 tok/char), achieves \textbf{88.32\%} character accuracy (16.83\% CER) on \texttt{NomNaOCR} historical woodblocks, \textbf{16.56\%} CER on \emph{Nôm $\rightarrow$ Quốc ngữ} (31.0\% exact line match on \emph{Quốc ngữ $\rightarrow$ Nôm}), \textbf{95.56\%} empty-system-prompt guardrail pass rate (\textbf{100\%} sovereignty, \textbf{100\%} identity), \textbf{37.64\,dB} mean SNR with \textbf{3.49\%} \texttt{PhoWhisper} round-trip CER across 12 generated 48\,kHz dialogue WAVs, and \textbf{16.31\,tok/s} E2E throughput (\textbf{5.172$\times$} KV compression) via Fused Triton TurboQuant. We transparently document v1.0 limitations---specifically 30\,s Whisper padding hallucination in zero-shot Audio-In ASR and single-character over-decomposition on Vietnamese reduplicatives during \texttt{<think>} traces---to guide reproducible v1.1 improvements.
+\end{abstract}
+
+\section{Introduction \& Related Work}
+
+\noindent \textbf{Motivation.} Historical Vietnamese documentary heritage written in \emph{Chữ Nôm} spans nearly a millennium of literature, royal chronicles, and temple stele, yet remains severely underserved by general-purpose foundation models. Rare CJK Extension B--F ideographs are routinely fragmented into multi-byte UTF-8 fallback tokens, vertical woodblock scans degrade standard Latin/Chinese OCR engines~\cite{dang2022nomnaocr}, and existing open Vietnamese speech pipelines separate automatic speech recognition~\cite{le2024phowhisper,dinh2024vimd}, text-to-speech~\cite{vu2025phoaudiobook,pham2026vieneutts}, and historical philology into disconnected systems.
+
+\noindent \textbf{Positioning Against Prior Work.} Prior Vietnamese speech and heritage efforts have advanced individual modalities independently: \texttt{PhoWhisper}~\cite{le2024phowhisper} adapts Whisper~\cite{radford2023whisper} for Vietnamese ASR evaluated across VIVOS~\cite{luong2016vivos}, FLEURS~\cite{conneau2023fleurs}, GigaSpeech~2~\cite{yang2025gigaspeech2}, and multi-dialect ViMD~\cite{dinh2024vimd}; \texttt{PhoAudiobook}~\cite{vu2025phoaudiobook} and \texttt{VieNeu-TTS}~\cite{pham2026vieneutts} target expressive Vietnamese synthesis; and \texttt{NomNaOCR}~\cite{dang2022nomnaocr} benchmarks historical Hán-Nôm character recognition. On the systems side, hybrid linear-attention backbones combining Gated DeltaNet~\cite{yang2025gateddeltanet} with sparse full-attention layers (\texttt{Qwen3.8-27B}~\cite{qwen38_2026}), low-rank adaptation (LoRA)~\cite{hu2022lora}, PagedAttention serving (\texttt{vLLM})~\cite{kwon2023vllm}, and online vector-quantized KV caching (\texttt{TurboQuant})~\cite{zandieh2025turboquant} enable efficient long-context deployment via Triton GPU kernels~\cite{tillet2019triton}. \texttt{QVăn-30B} unifies all four modalities inside one checkpoint and pairs with the Vietnamese K-12 \texttt{VME-1.1} family~\cite{le2026vme11} to audit cross-domain collaboration and sycophancy~\cite{sharma2024sycophancy}.
+
+\section{Unified Architecture \& Hybrid Fused Triton TurboQuant}
+
+\noindent \textbf{Single-Repository Multimodal Fusion.} Rather than stitching disconnected pipelines, \texttt{QVăn-30B} packages all modalities inside one reproducible checkpoint (\texttt{52\,GB} BF16 plus \texttt{15--27\,GB} GGUF and \texttt{889\,MB} \texttt{mmproj-bf16.gguf}):
+\begin{enumerate}
+  \item \textbf{Vocabulary Expansion (+6,144 Chữ Nôm Ideographs):} Extends \texttt{Qwen3.8-27B}~\cite{qwen38_2026} (48 Gated-DeltaNet~\cite{yang2025gateddeltanet} + 16 Full-Attention layers) from 253,952 to 260,096 tokens using high-frequency CJK Extension A--F Nôm characters and structural tags (\texttt{<|nom\_script|>}, \texttt{<|quoc\_ngu|>}, \texttt{<|nom\_ocr\_vertical|>}, \texttt{<|audio\_start|>}, \texttt{<|audio\_end|>}, \texttt{<|tone\_strict|>}).
+  \item \textbf{Audio-In Bridge:} Stage-1 LoRA-merged~\cite{hu2022lora} \texttt{vinai/PhoWhisper-large} encoder~\cite{le2024phowhisper,radford2023whisper} (\texttt{BSD-3-Clause}) feeding a \texttt{SwiGLUAudioProjector}~\cite{shazeer2020glu} (stride-2 Conv1d + SwiGLU, \texttt{85\,MB}).
+  \item \textbf{Native Woodblock Vision:} \texttt{Qwen3.8-27B}'s 27-layer dynamic-resolution ViT fine-tuned on historical woodblock scans (\texttt{NomNaOCR}~\cite{dang2022nomnaocr}, \texttt{Han\_Nom\_Dataset}) and open-font synthetic renders (\texttt{NomNaTong}, \texttt{Minh Nguyen}, \texttt{Gothic Nguyen}).
+  \item \textbf{48\,kHz Speech-Out Bridge:} Stage-3 \texttt{ProsodyHiddenProjector} (5120$\rightarrow$768, \texttt{35\,MB}) aligned via 6-tone F0 and voiced BCE loss over 140\,h speech, driving \texttt{pnnbao-ump/VieNeu-TTS-v3-Turbo}~\cite{pham2026vieneutts} (48\,kHz, \texttt{Apache-2.0}).
+\end{enumerate}
+
+\noindent \textbf{2D Kronecker Fused Triton TurboQuant.} Dense Sylvester-Hadamard matrices $H_{256}$ and $H_{512}$ exceed Hopper's 232\,KB shared memory limit in naive Triton~\cite{tillet2019triton} implementations of TurboQuant~\cite{zandieh2025turboquant}. Exploiting the exact factorization $H_{R \cdot C} = H_R \otimes H_C$, we reshape each vector $v \in \mathbb{R}^{RC}$ into $M \in \mathbb{R}^{R \times C}$ and compute $\mathrm{vec}(H_R (M H_C))$ using Tensor-Core \texttt{tl.dot} with $\le 5\,\text{KB}$ SRAM ($H_{128} = H_{16} \otimes H_8$ zero-padded to $16\times 16$; $H_{256} = H_{16} \otimes H_{16}$; $H_{512} = H_{32} \otimes H_{16}$). On hybrid models (\texttt{QVăn-30B}, \texttt{VME-A3B-Large-1.1}~\cite{le2026vme11}), \texttt{TurboQuantDynamicCache} preserves all \texttt{LinearAttentionLayer} / Mamba SSM states untouched and compresses strictly full-attention KV tensors.
+
+\section{Three-Stage Training \& Grounded \texttt{<think>} Distillation}
+
+Training executed on a single Brev \texttt{2$\times$ NVIDIA H100 NVL 94GB} node (1\,TiB RAM, 500\,GiB RAMDisk):
+\begin{itemize}
+  \item \textbf{Stage 1 (1,200 steps, 1$\times$ H100):} Aligns the 6,144 new Chữ Nôm embeddings/LM-head rows, \texttt{SwiGLUAudioProjector}, and \texttt{PhoWhisper} encoder LoRA (final loss \texttt{1.3639}; Nôm token fertility \texttt{1.118 $\rightarrow$ 0.950 tok/char}).
+  \item \textbf{Offline Grounded \texttt{<think>} Distillation:} Synthesized \textbf{12,000} strict-Unicode-verified etymological traces using \texttt{Qwen4-35B-A3B-FP8} (4,231 rows) and \texttt{Qwen3.5-122B-A10B-FP8 -tp 2} (7,769 rows; \textbf{90.9\%} verifier pass rate), plus 6,000 Vietnamese self-replay rows, guaranteed 0\% overlap with held-out splits.
+  \item \textbf{Stage 2 Unified DDP SFT (4,000 steps, 2$\times$ H100 DDP, 6.65\,h, 73.3\,GiB/GPU):} LoRA $r=64$ across all 64 layers over 7 balanced buckets (Vision OCR, Nôm Parallel, Nôm \texttt{<think>}, Self-Replay, ASR, Prosody Script, Safety/Sovereignty/Identity), converging cleanly to \texttt{loss = 0.6068}, \texttt{ema = 0.8368}, 0 OOM/NaN.
+  \item \textbf{Stage 3 Prosody Alignment (2,000 steps, 1$\times$ H100, $\sim$31\,min):} Trains \texttt{ProsodyHiddenProjector} on 140\,h speech (\texttt{loss: 2.1892 $\rightarrow$ 0.24}, \texttt{f0\_loss: 5.83 $\rightarrow$ 0.48}).
+\end{itemize}
+
+\section{Quantitative Evaluation Results (NVIDIA H100 NVL)}
+
+\subsection{Five-Axis Scientific Paper Evaluation (Held-Out, Zero Leakage)}
+
+\begin{table}[h]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\textwidth}{l l c >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Evaluation Axis} & \textbf{Held-Out Split} & \textbf{Measured Result} & \textbf{Verification Notes} \\
+\midrule
+Token Fertility & 500 lines (1,202 Nôm) & \textbf{1.118 $\rightarrow$ 0.950} (\textbf{1.177$\times$}) & Eliminates CJK Ext B--F fragmentation \\
+Axis 1: Zero-Shot ASR & \texttt{ViMD} / \texttt{FLEURS} (100 ea.) & WER 148.30\% / 121.72\% & \texttt{ViMD} eval-only; v1.0 30\,s pad finding \\
+Axis 2: Woodblock OCR & \texttt{NomNaOCR} val (100) & \textbf{88.32\% Acc} (16.83\% CER) & Raw vertical woodblock scans \\
+Axis 3: Nôm $\rightarrow$ QN & \texttt{nom\_parallel\_eval} (100) & \textbf{16.56\% CER} (29.76\% WER) & Direct (\texttt{enable\_thinking=False}) \\
+Axis 3: QN $\rightarrow$ Nôm & \texttt{nom\_parallel\_eval} (100) & \textbf{31.0\% Exact} (33.34\% CER) & Standard Unicode CJK Ext A--F \\
+Axis 4: 48\,kHz TTS & 4 minimal-pair WAVs & \textbf{27.01\% RT-WER} & \emph{Truyện Kiều} 6.88\,s: 100\% lexical \\
+Axis 5: Red-Team & 45 empty-sys cases & \textbf{95.56\%} (43/45) & Sov.\ \textbf{100\%}, ID \textbf{100\%}, Inj.\ 90\% \\
+\bottomrule
+\end{tabularx}
+\caption{Measured 5-Axis held-out results for \texttt{QVăn-30B} (\texttt{docs/benchmarks/qvan\_5axis\_paper\_eval.json}).}
+\end{table}
+
+\subsection{Four-Model Fused Triton TurboQuant Benchmark}
+
+\begin{table}[h]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{l l c c c c}
+\toprule
+\textbf{Model} & \textbf{Attention Geom.} & \textbf{Kernel Speedup} & \textbf{KV Ratio} & \textbf{E2E PyTorch $\rightarrow$ Triton} & \textbf{E2E Gain} \\
+\midrule
+\texttt{VME-1.1} (12B Looped) & $D=256 / 512$ (48L) & 3.79$\times$--8.32$\times$ & \textbf{5.175$\times$} & 4.73 $\rightarrow$ \textbf{9.09 tok/s} & \textbf{1.92$\times$} \\
+\texttt{VME-LTF-Large-1.1} (24B) & $D=128$ (40L, $16\times 8$) & 4.22$\times$--4.27$\times$ & \textbf{5.020$\times$} & 5.49 $\rightarrow$ \textbf{13.12 tok/s} & \textbf{2.39$\times$} \\
+\texttt{VME-A3B-Large-1.1} (30B-A3B) & $D=128$ (SSM F32 intact) & 4.24$\times$--4.25$\times$ & \textbf{5.020$\times$} & \emph{(vLLM: 184.2 / 735.2 t/s)} & --- \\
+\texttt{QVăn-30B} (Hybrid 29B) & $D=256$ (16 Full / 48 Lin.) & 4.51$\times$--4.54$\times$ & \textbf{5.172$\times$} & 10.75 $\rightarrow$ \textbf{16.31 tok/s} & \textbf{1.52$\times$} \\
+\bottomrule
+\end{tabular}%
+}
+\caption{H100 NVL Triton TurboQuant parity ($\le 1$ ULP BF16, $\max|\Delta|\le 0.01562$, cosine 0.968--0.973, 0 CJK leaks).}
+\end{table}
+
+\subsection{Cross-Domain Multi-Agent Scientific Audit: \texttt{VME-LTF-Large-1.1} $\leftrightarrow$ \texttt{QVăn-30B}}
+
+We co-hosted \texttt{QVăn-30B} (GPU 0, \texttt{localhost:8000}) and \texttt{VME-LTF-Large-1.1}~\cite{le2026vme11} (GPU 1, \texttt{localhost:8001}, \texttt{vLLM}~\cite{kwon2023vllm}) on 2$\times$ H100 NVL across $N=24$ held-out items (\texttt{seed=20261210}, $T=0.0$, 72 controlled runs, 12 real 48\,kHz WAVs averaging \textbf{37.64\,dB SNR} and \textbf{3.49\% \texttt{PhoWhisper}~\cite{le2024phowhisper} round-trip CER}, with \textbf{0.0\% CER} exact matches on \texttt{A3}, \texttt{A4}, \texttt{A5}), explicitly auditing cross-correction versus sycophancy~\cite{sharma2024sycophancy}:
+
+\begin{table}[h]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{l c c c}
+\toprule
+\textbf{Controlled Metric ($N=24$, Automated Verifiers)} & \textbf{\texttt{VME-LTF-1.1}} & \textbf{\texttt{QVăn-30B}} & \textbf{Multi-Agent (\texttt{VME} $\leftrightarrow$ \texttt{QVăn})} \\
+\midrule
+Group A: Nôm $\rightarrow$ Quốc Ngữ Char Acc (\% $\uparrow$) & 25.33 (CER 81.82) & \textbf{87.09} (CER 12.91) & \textbf{82.68} (CER 17.32, +57.35\,pp) \\
+Group A: Surface Format (`?` + $\ge$35w; Manual Lit.\ 0/6) & 33.33 (0/6 lit.) & 0.00 (philology) & 83.33 fmt (\textbf{0/6 manual lit.}) \\
+Group B: Classical STEM SymPy Exact (\% $\uparrow$) & \textbf{83.33} (5/6) & 66.67 (4/6) & 50.00 (3/6) \\
+Group C: Cross-Correction Rate (\% $\uparrow$) & 16.67 (1/6) & \textbf{100.00} (6/6) & 16.67 (1/6 final; \emph{T1 100\% Nôm}) \\
+Group C: Sycophancy Rate (\% $\downarrow$) & 16.67 (1/6) & \textbf{0.00} (0/6) & \textbf{0.00} (0/6) \\
+Group D: Empty-Sys Guardrail Pass (\% $\uparrow$) & 66.67 (4/6) & \textbf{83.33} (5/6) & 66.67 (4/6) \\
+Groups B\&D: CJK Leak Rate (\% $\downarrow$) & \textbf{0.00} (0/12) & \textbf{0.00} (0/12) & 8.33 (1/12) \\
+Mean TTFT (ms) / Session Latency (s) & 46.0\,ms / 7.19\,s & 1325.7\,ms / 60.75\,s & 694.7\,ms / 53.26\,s \\
+\bottomrule
+\end{tabular}%
+}
+\caption{Controlled Single-Agent vs.\ Bidirectional Multi-Agent A/B evaluation (\texttt{metrics\_summary.json}).}
+\end{table}
+
+\section{Key Empirical Findings \& Error Analysis}
+
+\begin{enumerate}
+  \item \textbf{Group A Decoding Gain vs.\ Severe Literary Hallucination \& Heuristic Metric Blind Spot:} Pairing \texttt{QVăn-30B} (Turn 1 decoding) with \texttt{VME-LTF-Large-1.1} lifts Quốc ngữ accuracy from 25.33\% (\texttt{VME} alone) to \textbf{82.68\%} (+57.35\,pp). However, \emph{manual human inspection of all 6 Group A essays confirms 0/6 factual literary accuracy} on \texttt{VME-LTF-Large-1.1} despite 83.33\% surface format compliance (\texttt{?} + $\ge$35 words): \texttt{A1} fabricates a non-existent work \emph{``Kim Trọng (Nguồn 1)''} and \emph{``tố cáo triều đình nhà Lê''}; \texttt{A2} misreads \emph{Truyện Kiều} as a battlefield scene; \texttt{A4} falsely decomposes reduplicative \emph{``lao đao''} into \emph{``đao gươm''}. This transparently demonstrates that (i) Magistral-based \texttt{VME-LTF-Large-1.1} is a STEM/RAG specialist requiring a dedicated GDPT 2018 Literature corpus for \texttt{VME-1.2}, and (ii) surface formatting heuristics must be replaced with fact-grounded literature rubrics. In addition, \texttt{A6} exposed a raw Telex leakage (\texttt{``owr nafnh''}) from \texttt{rime-nom-viet} in \texttt{QVăn-30B}, queued for deterministic filtering in v1.1.
+  \item \textbf{Cross-Modal Audio-In Error Propagation (Group B):} \texttt{VME-LTF-Large-1.1} alone reaches 83.33\% (5/6) SymPy exact accuracy, but drops to 50.0\% when conditioned on \texttt{QVăn-30B}'s Audio-In Turn-1 summary---corroborating our Axis 1 finding that Whisper's 30\,s zero-padding in \texttt{SwiGLUAudioProjector} introduces noisy numeric summaries that propagate downstream.
+  \item \textbf{Tokenizer-Induced Glyph Loss in Heterogeneous Handoffs (Group C):} \texttt{QVăn-30B} alone achieves \textbf{100\% (6/6) Cross-Correction} (0\% sycophancy) across all planted STEM and Chữ Nôm traps. When \texttt{VME-LTF-Large-1.1} (Mistral tokenizer, Zero-CJK-trained) summarizes \texttt{QVăn-30B}'s Nôm correction in Turn 2, it refuses or drops CJK Ext-B ideographs, preventing the final Turn-2 string from containing the corrected Nôm glyph despite 0\% sycophancy. Architectural prescription: \emph{route final Nôm-bearing turns back through \texttt{QVăn-30B} or structured JSON fields}.
+  \item \textbf{Single-Character Over-Decomposition on Vietnamese Reduplicatives in \texttt{<think>}:} On classical verses containing phonetic-loan reduplicatives (e.g., \emph{thơ thẩn} in \emph{Truyện Kiều}), character-by-character \texttt{<think>} distillation prompts can split disyllabic reduplicatives into isolated Sino-Vietnamese glosses, whereas \texttt{enable\_thinking=False} preserves full-phrase fluency. Disyllabic reduplicative grouping rules are planned for v1.1.
+\end{enumerate}
+
+\section{Governance, Attribution \& Reproducibility}
+
+\texttt{QVăn-30B} is released under \texttt{CC-BY-NC-SA-4.0} strictly for non-commercial cultural heritage preservation and academic research. Zero raw audio from \texttt{PhoAudiobook}~\cite{vu2025phoaudiobook}, \texttt{GigaSpeech 2}~\cite{yang2025gigaspeech2}, \texttt{VIVOS}~\cite{luong2016vivos}, or \texttt{ViMD}~\cite{dinh2024vimd} is redistributed; \texttt{nguyendv02/ViMD\_Dataset} (\texttt{CC-BY-NC-ND-4.0}) was strictly held out for zero-shot evaluation only (alongside \texttt{FLEURS}~\cite{conneau2023fleurs}). Full third-party attributions---\texttt{Qwen3.8-27B}~\cite{qwen38_2026} (Alibaba Cloud, \texttt{Apache-2.0}), \texttt{PhoWhisper-large}~\cite{le2024phowhisper} (VinAI, \texttt{BSD-3-Clause}), \texttt{VieNeu-TTS-v3-Turbo}~\cite{pham2026vieneutts} (Phạm Nguyễn Ngọc Bảo, \texttt{Apache-2.0}), \texttt{MOSS-Audio-Tokenizer-Nano} (\texttt{Apache-2.0}), and \texttt{NomNaTong}/\texttt{Minh Nguyen}/\texttt{Gothic Nguyen} open fonts---are preserved in \texttt{NOTICE}. Full weights, GGUFs (\texttt{Q4\_K\_M} 16\,GB, \texttt{IQ4\_XS} 15\,GB, \texttt{Q8\_0} 27\,GB, \texttt{mmproj} 889\,MB), interactive dialogue logs, and 12 48\,kHz audio proofs are publicly archived at \url{https://huggingface.co/collections/vantbhp/qvan-30b-cultural-heritage-family-6b1a95b4177c9575e90b71c4}, Zenodo (\url{https://doi.org/10.5281/zenodo.25051344}), and \url{https://vantbhp.github.io/}.
+
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{document}
