@@ -14,10 +14,12 @@ tags:
 - multimodal
 - vision-language
 - qwen3
+- arxiv:2612.20962
 ---
 
 # QVăn-30B-GGUF (`vantbhp/QVan-30B-GGUF`)
 
+[![arXiv](https://img.shields.io/badge/arXiv-2612.20962-B31B1B?style=flat-square)](https://arxiv.org/abs/2612.20962)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25051344.svg)](https://doi.org/10.5281/zenodo.25051344)
 
 Quantized **GGUF** weights + **`mmproj-QVan-30B-bf16.gguf`** Vision Projector for **[`vantbhp/QVan-30B`](https://huggingface.co/vantbhp/QVan-30B)** (*Unified Bidirectional Vietnamese Speech – Historical Woodblock Vision – Chữ Nôm Cultural Heritage Model*, `CC-BY-NC-SA-4.0`).
