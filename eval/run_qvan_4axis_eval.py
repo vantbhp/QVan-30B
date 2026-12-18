@@ -374,8 +374,14 @@ def evaluate_axis4_tts_synthesis(
         except Exception as e:
             return {"status": f"vieneu_sdk_unavailable:{type(e).__name__}:{e}", "samples": []}
 
-    w_proc = WhisperProcessor.from_pretrained(phowhisper_dir)
-    w_model = WhisperForConditionalGeneration.from_pretrained(phowhisper_dir, torch_dtype=torch.bfloat16).to("cuda:0")
+    asr_eval_dir = phowhisper_dir
+    try:
+        w_proc = WhisperProcessor.from_pretrained(asr_eval_dir)
+        w_model = WhisperForConditionalGeneration.from_pretrained(asr_eval_dir, dtype=torch.bfloat16).to("cuda:0")
+    except Exception:
+        asr_eval_dir = "openai/whisper-large-v3-turbo"
+        w_proc = WhisperProcessor.from_pretrained(asr_eval_dir)
+        w_model = WhisperForConditionalGeneration.from_pretrained(asr_eval_dir, dtype=torch.bfloat16).to("cuda:0")
     w_model.eval()
 
     results: list[dict[str, Any]] = []
@@ -397,7 +403,10 @@ def evaluate_axis4_tts_synthesis(
         wav_16k = torchaudio.functional.resample(torch.from_numpy(wav_np), sr, 16000).numpy() if sr != 16000 else wav_np
         feats = w_proc(wav_16k, sampling_rate=16000, return_tensors="pt").input_features.to("cuda:0", dtype=torch.bfloat16)
         with torch.no_grad():
-            pred_ids = w_model.generate(feats, max_new_tokens=128)
+            try:
+                pred_ids = w_model.generate(feats, language="vi", task="transcribe", max_new_tokens=128)
+            except Exception:
+                pred_ids = w_model.generate(feats, max_new_tokens=128)
         hyp = w_proc.batch_decode(pred_ids, skip_special_tokens=True)[0].strip()
         w = word_error_rate(item["text"], hyp)
         wers.append(w)

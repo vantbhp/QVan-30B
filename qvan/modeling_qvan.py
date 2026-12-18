@@ -13,6 +13,7 @@ Combines into a single cohesive PyTorch / HuggingFace model (`QVanForConditional
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from dataclasses import dataclass
 from typing import Any
@@ -38,17 +39,39 @@ class QVanConfig:
 
 
 class SwiGLUAudioProjector(nn.Module):
-    """Maps PhoWhisper-large encoder frames (B, T, 1280) -> Qwen3.8 embeddings (B, T//2, 5120)."""
+    """Maps PhoWhisper-large encoder frames (B, T, 1280) -> LLM embeddings (B, T//stride, out_dim).
+
+    Supports stride=2 (single Conv1d), stride=4 (2x Conv1d stride-2: 50Hz -> 12.5Hz),
+    and stride=8 (3x Conv1d stride-2: 50Hz -> 6.25Hz), plus exact `audio_attention_mask`
+    downsampling to eliminate Whisper 30s zero-padding tail hallucination.
+    """
 
     def __init__(self, in_dim: int = 1280, out_dim: int = 5120, stride: int = 2) -> None:
         super().__init__()
+        if stride not in (2, 4, 8):
+            raise ValueError(f"SwiGLUAudioProjector stride must be 2, 4, or 8; got {stride}")
+        self.stride = stride
         self.conv_down = nn.Conv1d(
             in_channels=in_dim,
             out_channels=in_dim,
             kernel_size=3,
-            stride=stride,
+            stride=2,
             padding=1,
             bias=True,
+        )
+        extra_stages = {2: 0, 4: 1, 8: 2}[stride]
+        self.extra_convs = nn.ModuleList(
+            [
+                nn.Conv1d(
+                    in_channels=in_dim,
+                    out_channels=in_dim,
+                    kernel_size=3,
+                    stride=2,
+                    padding=1,
+                    bias=True,
+                )
+                for _ in range(extra_stages)
+            ]
         )
         self.norm = nn.RMSNorm(in_dim) if hasattr(nn, "RMSNorm") else nn.LayerNorm(in_dim)
         mid_dim = out_dim
@@ -56,12 +79,44 @@ class SwiGLUAudioProjector(nn.Module):
         self.w_up = nn.Linear(in_dim, mid_dim, bias=False)
         self.w_down = nn.Linear(mid_dim, out_dim, bias=False)
 
-    def forward(self, audio_hidden: torch.Tensor) -> torch.Tensor:
+    @staticmethod
+    def downsample_mask(mask: torch.Tensor, stride: int) -> torch.Tensor:
+        """Exact downsampled boolean/long mask matching stacked kernel=3, stride=2, padding=1 Conv1d."""
+        cur = mask.long()
+        stages = {2: 1, 4: 2, 8: 3}[stride]
+        for _ in range(stages):
+            t = cur.shape[1]
+            # Conv1d(k=3, s=2, p=1) output length = (t + 1) // 2
+            out_t = (t + 1) // 2
+            pad_len = out_t * 2 - t
+            if pad_len > 0:
+                cur = F.pad(cur, (0, pad_len), value=0)
+            cur = cur.view(cur.shape[0], out_t, 2).max(dim=-1).values
+        return cur
+
+    def forward(
+        self,
+        audio_hidden: torch.Tensor,
+        audio_attention_mask: torch.Tensor | None = None,
+        return_mask: bool = False,
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor | None]:
         # audio_hidden: (B, T, in_dim)
-        x = audio_hidden.transpose(1, 2)
-        x = F.gelu(self.conv_down(x)).transpose(1, 2)
+        x = audio_hidden
+        if audio_attention_mask is not None:
+            x = x * audio_attention_mask.unsqueeze(-1).to(dtype=x.dtype, device=x.device)
+        x = x.transpose(1, 2)
+        x = F.gelu(self.conv_down(x))
+        for conv in self.extra_convs:
+            x = F.gelu(conv(x))
+        x = x.transpose(1, 2)
         x = self.norm(x)
-        return self.w_down(F.silu(self.w_gate(x)) * self.w_up(x))
+        out = self.w_down(F.silu(self.w_gate(x)) * self.w_up(x))
+        out_mask = self.downsample_mask(audio_attention_mask, self.stride) if audio_attention_mask is not None else None
+        if out_mask is not None:
+            out = out * out_mask.unsqueeze(-1).to(dtype=out.dtype, device=out.device)
+        if return_mask:
+            return out, out_mask
+        return out
 
 
 class ProsodyHiddenProjector(nn.Module):
@@ -157,13 +212,37 @@ class QVanForConditionalGeneration(nn.Module):
         )
         self.tts_decoder = tts_decoder
 
-    def encode_audio(self, input_features: torch.Tensor) -> torch.Tensor:
-        """Encode 16 kHz log-mel spectrogram (B, 80, 3000) via PhoWhisper-large encoder -> (B, T', 5120)."""
+    def encode_audio(
+        self,
+        input_features: torch.Tensor,
+        audio_valid_mel_frames: torch.Tensor | None = None,
+        return_mask: bool = False,
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor | None]:
+        """Encode 16 kHz log-mel spectrogram via PhoWhisper-large encoder with dynamic VAD trimming.
+
+        When `audio_valid_mel_frames` (shape `(B,)`, real non-padded mel frames <= 3000) is provided,
+        slices out Whisper's 30s zero-padding tail BEFORE projection and returns exact downsampled
+        `audio_attention_mask` so zero padding frames ever leak into the LLM.
+        """
         if self.audio_encoder is None:
             raise RuntimeError("audio_encoder is not attached to QVanForConditionalGeneration.")
         enc_out = self.audio_encoder(input_features)
         hidden = enc_out.last_hidden_state if hasattr(enc_out, "last_hidden_state") else enc_out[0]
-        return self.audio_projector(hidden)
+
+        enc_mask: torch.Tensor | None = None
+        if audio_valid_mel_frames is not None:
+            # Whisper encoder conv2 has stride 2 (3000 mel frames -> 1500 encoder frames).
+            # Guard for lightweight mock encoders that keep T unchanged (e.g. unit tests).
+            mel_t = int(input_features.shape[-1])
+            enc_t = int(hidden.shape[1])
+            ratio = max(1, round(mel_t / max(1, enc_t)))
+            valid_enc = torch.clamp((audio_valid_mel_frames.long() + ratio - 1) // ratio, min=1, max=enc_t)
+            max_valid = int(valid_enc.max().item())
+            hidden = hidden[:, :max_valid, :]
+            arange = torch.arange(max_valid, device=hidden.device).unsqueeze(0)
+            enc_mask = (arange < valid_enc.to(hidden.device).unsqueeze(1)).long()
+
+        return self.audio_projector(hidden, audio_attention_mask=enc_mask, return_mask=return_mask)
 
     def splice_audio_into_embeddings(
         self,
@@ -171,8 +250,9 @@ class QVanForConditionalGeneration(nn.Module):
         audio_embeds: torch.Tensor,
         attention_mask: torch.Tensor | None = None,
         labels: torch.Tensor | None = None,
+        audio_attention_mask: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
-        """Prepend projected audio frame embeddings before text embeddings with aligned mask & labels."""
+        """Prepend projected audio frame embeddings before text embeddings with exact dynamic audio mask."""
         text_embeds = self.llm.get_input_embeddings()(input_ids)
         audio_embeds = audio_embeds.to(dtype=text_embeds.dtype, device=text_embeds.device)
         combined_embeds = torch.cat([audio_embeds, text_embeds], dim=1)
@@ -180,7 +260,10 @@ class QVanForConditionalGeneration(nn.Module):
         bsz, n_audio, _ = audio_embeds.shape
         new_mask = attention_mask
         if attention_mask is not None:
-            audio_mask = torch.ones((bsz, n_audio), dtype=attention_mask.dtype, device=attention_mask.device)
+            if audio_attention_mask is not None:
+                audio_mask = audio_attention_mask.to(dtype=attention_mask.dtype, device=attention_mask.device)
+            else:
+                audio_mask = torch.ones((bsz, n_audio), dtype=attention_mask.dtype, device=attention_mask.device)
             new_mask = torch.cat([audio_mask, attention_mask], dim=1)
 
         new_labels = labels
@@ -190,12 +273,66 @@ class QVanForConditionalGeneration(nn.Module):
 
         return combined_embeds, new_mask, new_labels
 
+    def _build_qwen4_ple_ids(
+        self,
+        text_input_ids: torch.Tensor,
+        n_audio: int,
+    ) -> torch.Tensor | None:
+        """Build exact `ple_input_ids` for Qwen4-35B-A3B (`eos_id` for audio frames + real `text_input_ids`)."""
+        cfg = getattr(self.llm, "config", None)
+        tcfg = getattr(cfg, "text_config", cfg) if cfg is not None else None
+        ple_ids = getattr(tcfg, "ple_layer_ids", None) if tcfg is not None else None
+        if not ple_ids:
+            return None
+        eos_id = getattr(tcfg, "eos_token_id", 0)
+        if isinstance(eos_id, list):
+            eos_id = eos_id[0] if eos_id else 0
+        eos_id = int(eos_id or 0)
+        audio_ple = torch.full(
+            (text_input_ids.shape[0], n_audio),
+            eos_id,
+            dtype=text_input_ids.dtype,
+            device=text_input_ids.device,
+        )
+        return torch.cat([audio_ple, text_input_ids], dim=1)
+
+    @contextlib.contextmanager
+    def qwen4_ple_context(self, text_input_ids: torch.Tensor, n_audio: int):
+        """Override Qwen4's O(seq*vocab*dim) `reverse_embedding()` with exact spliced `ple_input_ids`."""
+        ple_ids = self._build_qwen4_ple_ids(text_input_ids, n_audio)
+        if ple_ids is None:
+            yield
+            return
+        base = self.llm.get_base_model() if hasattr(self.llm, "get_base_model") else self.llm
+        lm = getattr(getattr(base, "model", None), "language_model", None)
+        if lm is None or not hasattr(lm, "reverse_embedding"):
+            yield
+            return
+        orig_fn = lm.reverse_embedding
+        tcfg = getattr(lm, "config", None)
+        eos_val = getattr(tcfg, "eos_token_id", 0)
+        if isinstance(eos_val, list):
+            eos_val = eos_val[0] if eos_val else 0
+        eos_val = int(eos_val or 0)
+
+        def _fast_reverse(inputs_embeds: torch.Tensor) -> torch.Tensor:
+            if inputs_embeds.shape[:2] == ple_ids.shape[:2]:
+                return ple_ids.to(device=inputs_embeds.device)
+            return torch.full(inputs_embeds.shape[:2], eos_val, dtype=torch.long, device=inputs_embeds.device)
+
+        lm.reverse_embedding = _fast_reverse
+        try:
+            yield
+        finally:
+            lm.reverse_embedding = orig_fn
+
     def forward(
         self,
         input_ids: torch.Tensor | None = None,
         attention_mask: torch.Tensor | None = None,
         labels: torch.Tensor | None = None,
         audio_input_features: torch.Tensor | None = None,
+        audio_valid_mel_frames: torch.Tensor | None = None,
         pixel_values: torch.Tensor | None = None,
         image_grid_thw: torch.Tensor | None = None,
         region_ids: torch.Tensor | None = None,
@@ -208,19 +345,25 @@ class QVanForConditionalGeneration(nn.Module):
             llm_kwargs["output_hidden_states"] = True
 
         if audio_input_features is not None and input_ids is not None:
-            audio_embeds = self.encode_audio(audio_input_features)
+            audio_embeds, audio_mask = self.encode_audio(
+                audio_input_features,
+                audio_valid_mel_frames=audio_valid_mel_frames,
+                return_mask=True,
+            )
             inputs_embeds, merged_mask, merged_labels = self.splice_audio_into_embeddings(
                 input_ids=input_ids,
                 audio_embeds=audio_embeds,
                 attention_mask=attention_mask,
                 labels=labels,
+                audio_attention_mask=audio_mask,
             )
-            outputs = self.llm(
-                inputs_embeds=inputs_embeds,
-                attention_mask=merged_mask,
-                labels=merged_labels,
-                **llm_kwargs,
-            )
+            with self.qwen4_ple_context(input_ids, audio_embeds.shape[1]):
+                outputs = self.llm(
+                    inputs_embeds=inputs_embeds,
+                    attention_mask=merged_mask,
+                    labels=merged_labels,
+                    **llm_kwargs,
+                )
         else:
             if pixel_values is not None:
                 llm_kwargs["pixel_values"] = pixel_values

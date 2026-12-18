@@ -227,12 +227,42 @@ def expand_tokenizer_and_embeddings(
     n_special = tokenizer.add_special_tokens({"additional_special_tokens": specials}) if specials else 0
     n_nom = tokenizer.add_tokens(nom_to_add) if nom_to_add else 0
 
-    new_len = len(tokenizer)
+    def _lookup_tid(tok_str: str) -> int | None:
+        if hasattr(tokenizer, "convert_tokens_to_ids"):
+            tid = tokenizer.convert_tokens_to_ids(tok_str)
+            if isinstance(tid, int) and tid >= 0:
+                return tid
+        vm = tokenizer.get_vocab()
+        if tok_str in vm:
+            return int(vm[tok_str])
+        enc = tokenizer.encode(tok_str, add_special_tokens=False)
+        return int(enc[0]) if len(enc) == 1 else None
+
+    assigned_nom_ids: dict[str, int] = {}
+    for ch in init_in_map:
+        tid = _lookup_tid(ch)
+        if tid is not None:
+            assigned_nom_ids[ch] = tid
+    assigned_sp_ids: dict[str, int] = {}
+    for sp in specials:
+        tid = _lookup_tid(sp)
+        if tid is not None:
+            assigned_sp_ids[sp] = tid
+
+    max_assigned = max(
+        [len(tokenizer) - 1, orig_len - 1]
+        + list(assigned_nom_ids.values())
+        + list(assigned_sp_ids.values())
+    )
+    new_len = max(len(tokenizer), max_assigned + 1)
     final_rows = target_vocab_size if (target_vocab_size is not None and target_vocab_size >= new_len) else new_len
     if pad_to_multiple_of > 1 and final_rows % pad_to_multiple_of != 0:
         final_rows = ((final_rows + pad_to_multiple_of - 1) // pad_to_multiple_of) * pad_to_multiple_of
 
-    model.resize_token_embeddings(final_rows)
+    try:
+        model.resize_token_embeddings(final_rows, mean_resizing=False)
+    except TypeError:
+        model.resize_token_embeddings(final_rows)
 
     with torch.no_grad():
         new_in_w = model.get_input_embeddings().weight
@@ -242,14 +272,12 @@ def expand_tokenizer_and_embeddings(
             if (new_out_emb is not None and new_out_emb.weight is not new_in_w)
             else None
         )
-        vocab_map = tokenizer.get_vocab()
-        for ch, vec in init_in_map.items():
-            tid = vocab_map[ch]
+        for ch, tid in assigned_nom_ids.items():
+            vec = init_in_map[ch]
             new_in_w[tid].copy_(vec.to(dtype=new_in_w.dtype, device=new_in_w.device))
             if new_out_w is not None and ch in init_out_map:
                 new_out_w[tid].copy_(init_out_map[ch].to(dtype=new_out_w.dtype, device=new_out_w.device))
-        for sp in specials:
-            tid = vocab_map[sp]
+        for sp, tid in assigned_sp_ids.items():
             new_in_w[tid].copy_(global_mean_in.to(dtype=new_in_w.dtype, device=new_in_w.device))
             if new_out_w is not None and global_mean_out is not None:
                 new_out_w[tid].copy_(global_mean_out.to(dtype=new_out_w.dtype, device=new_out_w.device))
@@ -296,6 +324,65 @@ def register_frozen_vocab_grad_mask(
 
     logger.info("Registered frozen-vocab gradient mask on %d embedding matrix(es) for rows [0:%d].", len(handles), freeze_before_idx)
     return handles
+
+
+def patch_qwen4_tokenizer_decode(save_dir: Path) -> bool:
+    """Patch `tokenization_qwen4.py` inside `save_dir` so added Chữ Nôm tokens decode losslessly without KeyError."""
+    tok_py = save_dir / "tokenization_qwen4.py"
+    if not tok_py.is_file():
+        return False
+    src = tok_py.read_text(encoding="utf-8")
+    src_norm = src.replace("\r\n", "\n")
+    changed = False
+
+    old_conv = (
+        '    def convert_tokens_to_string(self, tokens: list[str]) -> str:\n'
+        '        text = "".join(tokens)\n'
+        '        return bytearray(self.byte_decoder[character] for character in text).decode("utf-8", "replace")'
+    )
+    new_conv = (
+        '    def convert_tokens_to_string(self, tokens: list[str]) -> str:\n'
+        '        out_parts: list[str] = []\n'
+        '        byte_buf = bytearray()\n'
+        '        bd = self.byte_decoder\n'
+        '        for tok in tokens:\n'
+        '            if tok and all(ch in bd for ch in tok):\n'
+        '                byte_buf.extend(bd[ch] for ch in tok)\n'
+        '            else:\n'
+        '                if byte_buf:\n'
+        '                    out_parts.append(byte_buf.decode("utf-8", "replace"))\n'
+        '                    byte_buf.clear()\n'
+        '                out_parts.append(tok)\n'
+        '        if byte_buf:\n'
+        '            out_parts.append(byte_buf.decode("utf-8", "replace"))\n'
+        '        return "".join(out_parts)'
+    )
+    if old_conv in src_norm:
+        src_norm = src_norm.replace(old_conv, new_conv, 1)
+        changed = True
+
+    old_dec = (
+        '    def decode(self, token_ids: int | list[int], **kwargs) -> str:\n'
+        '        if kwargs:\n'
+        '            return super().decode(token_ids, **kwargs)\n'
+        '        values = [token_ids] if isinstance(token_ids, int) else token_ids\n'
+        '        return self.model.decode(cast(list[int], values))'
+    )
+    new_dec = (
+        '    def decode(self, token_ids: int | list[int], **kwargs) -> str:\n'
+        '        if kwargs or getattr(self, "_added_tokens_decoder", None):\n'
+        '            return super().decode(token_ids, **kwargs)\n'
+        '        values = [token_ids] if isinstance(token_ids, int) else token_ids\n'
+        '        return self.model.decode(cast(list[int], values))'
+    )
+    if old_dec in src_norm:
+        src_norm = src_norm.replace(old_dec, new_dec, 1)
+        changed = True
+
+    if changed:
+        tok_py.write_text(src_norm, encoding="utf-8")
+        logger.info("Patched Qwen4Tokenizer for lossless Chữ Nôm decode -> %s", tok_py)
+    return changed
 
 
 def save_vocab_expansion_manifest(path: Path, report: dict[str, Any], new_nom_chars: list[str]) -> None:

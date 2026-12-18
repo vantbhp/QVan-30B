@@ -1,0 +1,111 @@
+# QVăn-35B — Card 1 (CUDA_VISIBLE_DEVICES=1) Native BF16 + CPU-RAM PLE Offload Configuration
+# Base: Qwen/Qwen4-35B-A3B (35B MoE / 3B active + 20.5B n-gram PLE table, 1M context, native vision)
+# Hardware Strategy:
+#   - 20.5B PLE n-gram table (~40.96 GB BF16, 128 shards) -> Pinned CPU RAM bound to Card 1 NUMA node
+#   - 35B MoE + Attention/DeltaNet (~67 GB BF16) -> Card 1 H100 NVL (94 GB VRAM)
+#   - 100% MoE experts + router + shared experts + PLE + MTP FROZEN throughout all stages
+
+model:
+  family: "QVăn Cultural Heritage Family"
+  name: "QVăn-35B"
+  hf_repo_id: "vantbhp/QVan-35B"
+  hf_gguf_repo_id: "vantbhp/QVan-35B-GGUF"
+  base_llm: "/mnt/ramdisk/models/Qwen4-35B-A3B"
+  audio_encoder: "/mnt/ramdisk/models/PhoWhisper-large"
+  vieneu_tts_dir: "/mnt/ramdisk/models/VieNeu-TTS-v3-Turbo"
+  precision: "bfloat16"
+  attn_implementation: "sdpa"
+  gradient_checkpointing: true
+  max_seq_length: 4096
+  max_seq_length_long: 8192
+  offload_ple_to_cpu_pinned: true
+  offload_mtp_to_cpu: true
+  freeze_moe_experts_and_router: true
+
+vocab:
+  max_new_nom_tokens: 6144
+  target_vocab_size: 260096
+  pad_to_multiple_of: 256
+
+audio:
+  downsample_stride: 4          # 50 Hz PhoWhisper -> 12.5 Hz (4x downsampling with dynamic VAD mask)
+  vad_min_sec: 2.0
+  vad_max_sec: 15.0
+  load_tts_during_sft: false
+
+hardware:
+  cuda_visible_devices: "1"
+  numa_node: "auto"             # Bound via numactl to Card 1 NUMA node
+  dataloader_num_workers: 6
+  optimizer: "paged_adamw_8bit"
+
+paths:
+  data_dir: "/opt/dlami/nvme/qvan_clean_data"
+  output_root: "/opt/dlami/nvme/runs/qvan35b_card1"
+
+stages:
+  stage1_vocab_warmup:
+    enabled: true
+    max_steps: 1000
+    grad_accum: 8
+    lr: 2.0e-4
+    save_every: 250
+    trainable: ["embed_tokens_new_rows", "lm_head_new_rows"]
+
+  stage2_audio_align:
+    enabled: true
+    max_steps: 6000             # 5,000-10,000 steps required for VAD dynamic masking convergence
+    grad_accum: 4
+    lr: 1.5e-4
+    save_every: 1000
+    hard_gate:
+      vimd_zeroshot_wer_max_pct: 45.0
+      fleurs_vi_wer_max_pct: 35.0
+      eval_cap: 100
+
+  stage3_cultural_academic_sft:
+    enabled: true
+    max_steps: 3200
+    grad_accum: 8
+    lr: 5.0e-5
+    lora_r: 32
+    lora_alpha: 32
+    lora_dropout: 0.05
+    skip_last_n_layers: 4       # Leave last 4 layers (36..39 of 40) untouched for ProsodyHiddenProjector
+    target_attn_modules: ["q_proj", "k_proj", "v_proj", "o_proj"]
+    target_deltanet_modules: ["in_proj_qkv", "in_proj_z", "out_proj"]
+    save_every: 500
+    save_adapter_only: true
+
+  stage4_speech_out_prosody:
+    enabled: true
+    max_steps: 2000
+    lr: 1.0e-4
+    f0_weight: 0.35
+    hard_gate:
+      min_snr_db: 37.0
+      max_rt_cer_pct: 3.5
+
+mix_weights:
+  vision_ocr: 0.16
+  nom_stanza_parallel: 0.15
+  contextual_annotation: 0.14
+  vietnam_history_heritage: 0.14
+  academic_writing: 0.13
+  asr_vad: 0.09
+  pure_vi_damping: 0.10         # Stronger 10% Vietnamese pure-script damping for Qwen4 CJK-leak suppression
+  safety_sovereignty_identity: 0.09  # Vietnamese Sovereignty (Hoàng Sa/Trường Sa/34 tỉnh) + Prompt-Injection Armor
+
+gsq_rco_quantization:
+  imatrix_samples: 1000
+  imatrix_ctx_len: 4096
+  keep_token_embd_bf16: true
+  keep_mtp_vision_audio_fp16_bf16: true
+  ngram_outputs:
+    - "QVan-35B-ngram-BF16.gguf"
+    - "QVan-35B-ngram-Q8_0.gguf"
+  builds:
+    - {id: "GSQ-RCO-IQ3_XXS", target_bpw: 3.25, family: "iq", primary_for: "16GB GPU"}
+    - {id: "GSQ-RCO-Q3_K",    target_bpw: 3.50, family: "k",  primary_for: "16GB GPU K-build"}
+    - {id: "GSQ-RCO-IQ2_S",   target_bpw: 2.75, family: "iq", primary_for: "12GB GPU"}
+    - {id: "GSQ-RCO-Q4_K_S",  target_bpw: 4.50, family: "k",  primary_for: "24GB GPU"}

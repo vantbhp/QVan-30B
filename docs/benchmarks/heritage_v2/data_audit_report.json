@@ -1,0 +1,41 @@
+{
+  "status": "CLEAN_VERIFIED",
+  "row_counts": {
+    "academic_writing_train.jsonl": 7739,
+    "nom_contextual_annotation_train.jsonl": 4000,
+    "nom_parallel_eval.jsonl": 6283,
+    "nom_parallel_train.jsonl": 56989,
+    "nom_vision_train.jsonl": 27313,
+    "nom_vision_val.jsonl": 3066,
+    "pure_vi_damping_train.jsonl": 5090,
+    "qvan_safety_eval_heldout.jsonl": 45,
+    "qvan_safety_sovereignty_identity.jsonl": 3016,
+    "speech_asr_vad_train.jsonl": 110716,
+    "speech_tts_48k_train.jsonl": 18641,
+    "vietnam_history_and_heritage_train.jsonl": 40131
+  },
+  "total_jsonl_rows": 283029,
+  "telex_violations": 0,
+  "pure_vi_cjk_violations": 0,
+  "nom_simplified_cn_violations": 0,
+  "excluded_sources": [
+    "nomnaviet/rime-nom-viet (excluded: Telex leak source)",
+    "nguyendv02/ViMD_Dataset (CC-BY-NC-ND-4.0: strictly Zero-Shot Eval-Only)"
+  ],
+  "tts_48k": {
+    "clips": 18641,
+    "hours": 35.0,
+    "by_source": {
+      "doof-ferb/infore1_25hours": 15.0,
+      "ngoctrinh1209/vietnamese-tts": 12.0,
+      "Phitran21/Vietnamese-Adam-TTS-50h": 0.0,
+      "doof-ferb/infore2_audiobooks": 8.0
+    }
+  },
+  "gsq_rco_calibration": {
+    "path": "/opt/dlami/nvme/qvan_clean_data/gsq_rco_calibration.txt",
+    "blocks": 20500,
+    "chars": 9245714,
+    "mb": 11.12
+  }
+}
